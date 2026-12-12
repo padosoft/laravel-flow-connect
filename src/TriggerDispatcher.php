@@ -6,8 +6,11 @@ namespace Padosoft\LaravelFlowConnect;
 
 use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Contracts\Container\Container;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Padosoft\LaravelFlow\Contracts\ExecutionContextResolver;
+use Padosoft\LaravelFlow\Contracts\RunRepository;
 use Padosoft\LaravelFlow\FlowEngine;
 use Padosoft\LaravelFlow\FlowExecutionOptions;
 use Padosoft\LaravelFlowConnect\Contracts\DedupStore;
@@ -28,14 +31,18 @@ use Throwable;
  *  2. {@see TriggerGate}: `skip` → `skipped` with the gate's reason; `defer`
  *     → a {@see DeferredBindingJob} delayed by the requested seconds →
  *     `deferred`;
- *  3. {@see DedupStore::claim()}: null → `duplicate`;
+ *  3. a run with the same idempotency key already exists (dedup claim
+ *     expired or pruned) → `duplicate` with that `runId`, nothing claimed;
+ *     {@see DedupStore::claim()}: null → `duplicate`;
  *  4. {@see FlowEngine::dispatchDefinition()} with the event payload as input,
  *     a stable idempotency key, `metadata` = binding metadata plus
  *     `binding_id`, `dedup_key` and `chain`, and the queue from
  *     `binding->config['queue']` (fallback `dispatch.queue`) → `dispatched`;
  *  5. anything thrown in 2–4 → `failed` (reason = exception class), the claim
  *     is released, a warning without payload is logged, and the next binding
- *     is processed anyway.
+ *     is processed anyway — except a unique-key clash on the idempotency key
+ *     (a concurrent worker started the same run): `duplicate` with that
+ *     run's id, claim kept.
  *
  * @api
  */
@@ -53,6 +60,7 @@ final class TriggerDispatcher
         private readonly ExecutionContextResolver $context,
         private readonly BusDispatcher $bus,
         private readonly ConfigRepository $config,
+        private readonly Container $container,
     ) {}
 
     public function dispatch(TriggerEvent $event): DispatchReport
@@ -105,6 +113,13 @@ final class TriggerDispatcher
                 return $this->defer($binding, $event, $attempt, $decision->deferSeconds);
             }
 
+            $idempotencyKey = hash('sha256', $binding->id.'|'.$event->dedupKey);
+            $existingRunId = $this->existingRunId($idempotencyKey);
+
+            if ($existingRunId !== null) {
+                return ['bindingId' => $binding->id, 'outcome' => DispatchReport::DUPLICATE, 'runId' => $existingRunId];
+            }
+
             $claimId = $this->dedup->claim($binding, $event);
 
             if ($claimId === null) {
@@ -116,7 +131,7 @@ final class TriggerDispatcher
                 $binding->version,
                 $event->payload,
                 FlowExecutionOptions::make(
-                    idempotencyKey: hash('sha256', $binding->id.'|'.$event->dedupKey),
+                    idempotencyKey: $idempotencyKey,
                     metadata: $this->metadata($binding, $event),
                     queue: $this->queueFor($binding),
                 ),
@@ -124,6 +139,14 @@ final class TriggerDispatcher
 
             return ['bindingId' => $binding->id, 'outcome' => DispatchReport::DISPATCHED, 'runId' => $runId];
         } catch (Throwable $e) {
+            $existingRunId = $e instanceof UniqueConstraintViolationException && isset($idempotencyKey)
+                ? $this->existingRunId($idempotencyKey)
+                : null;
+
+            if ($existingRunId !== null) {
+                return ['bindingId' => $binding->id, 'outcome' => DispatchReport::DUPLICATE, 'runId' => $existingRunId];
+            }
+
             if ($claimId !== null) {
                 $this->releaseQuietly($claimId, $binding, $event);
             }
@@ -178,9 +201,29 @@ final class TriggerDispatcher
 
     private function queueFor(TriggerBinding $binding): ?string
     {
-        $queue = $binding->config['queue'] ?? $this->config->get('laravel-flow-connect.dispatch.queue');
+        foreach ([$binding->config['queue'] ?? null, $this->config->get('laravel-flow-connect.dispatch.queue')] as $queue) {
+            if (is_string($queue) && trim($queue) !== '') {
+                return $queue;
+            }
+        }
 
-        return is_string($queue) && trim($queue) !== '' ? $queue : null;
+        return null;
+    }
+
+    /**
+     * Id of the run already started with this idempotency key, if any. A
+     * failing lookup is treated as "none": the unique key still protects.
+     */
+    private function existingRunId(string $idempotencyKey): ?string
+    {
+        try {
+            /** @var RunRepository $runs */
+            $runs = $this->container->make(RunRepository::class);
+
+            return $runs->findByIdempotencyKey($idempotencyKey)?->id;
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     private function releaseQuietly(string $claimId, TriggerBinding $binding, TriggerEvent $event): void

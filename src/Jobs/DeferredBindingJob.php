@@ -8,6 +8,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Log;
 use Padosoft\LaravelFlow\Contracts\ExecutionContextResolver;
 use Padosoft\LaravelFlowConnect\TriggerDispatcher;
 use Padosoft\LaravelFlowConnect\TriggerEvent;
@@ -45,7 +46,18 @@ final class DeferredBindingJob implements ShouldQueue
         $resolver->restore($this->executionContext, function () use ($container): void {
             /** @var TriggerDispatcher $dispatcher */
             $dispatcher = $container->make(TriggerDispatcher::class);
-            $dispatcher->dispatchDeferred($this->event, $this->bindingId, $this->attempt);
+            $report = $dispatcher->dispatchDeferred($this->event, $this->bindingId, $this->attempt);
+
+            // Nobody awaits a queued job: log the outcome (never the payload).
+            foreach ($report->entries as $entry) {
+                Log::info('laravel-flow-connect: deferred binding evaluated.', array_filter([
+                    'binding_id' => $entry['bindingId'],
+                    'trigger_type' => $this->event->type,
+                    'attempt' => $this->attempt,
+                    'outcome' => $entry['outcome'],
+                    'reason' => $entry['reason'] ?? null,
+                ], static fn (mixed $value): bool => $value !== null));
+            }
         });
     }
 }

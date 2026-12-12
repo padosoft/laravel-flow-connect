@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Orchestra\Testbench\TestCase;
 use Padosoft\LaravelFlow\Contracts\DefinitionRepository;
+use Padosoft\LaravelFlow\Contracts\RunRepository;
 use Padosoft\LaravelFlow\Graph\Exceptions\DefinitionNotFoundException;
 use Padosoft\LaravelFlow\Graph\GraphDefinition;
 use Padosoft\LaravelFlow\Graph\GraphNode;
@@ -23,6 +24,7 @@ use Padosoft\LaravelFlowConnect\LaravelFlowConnectServiceProvider;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Nodes\EchoNode;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\InMemoryDedupStore;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\InMemoryTriggerRepository;
+use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\LateRunRepository;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\RecordingContextResolver;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\ScriptedTriggerGate;
 use Padosoft\LaravelFlowConnect\TriggerBinding;
@@ -195,9 +197,20 @@ final class TriggerDispatcherTest extends TestCase
         $other = $this->dispatcher()->dispatch($this->event('richiesta:11'));
 
         $this->assertSame(1, $first->count(DispatchReport::DISPATCHED));
-        $this->assertSame(['bindingId' => 'regola-1', 'outcome' => 'duplicate'], $second->for('regola-1'));
+        $this->assertSame(['bindingId' => 'regola-1', 'outcome' => 'duplicate', 'runId' => $first->runIds()[0]], $second->for('regola-1'));
         $this->assertSame(1, $other->count(DispatchReport::DISPATCHED));
         $this->assertSame(2, FlowRunRecord::query()->count());
+    }
+
+    public function test_occurrence_claimed_by_the_host_store_is_a_duplicate(): void
+    {
+        $this->bind('regola-1', 'automazione-1');
+        $this->dedup->claims['regola-1|richiesta:10'] = true; // claimed elsewhere, no run yet
+
+        $report = $this->dispatcher()->dispatch($this->event());
+
+        $this->assertSame(['bindingId' => 'regola-1', 'outcome' => 'duplicate'], $report->for('regola-1'));
+        $this->assertSame(0, FlowRunRecord::query()->count());
     }
 
     public function test_binding_already_in_chain_is_reported_as_cycle(): void
@@ -332,5 +345,69 @@ final class TriggerDispatcherTest extends TestCase
 
         $this->assertSame([], $this->gate->calls);
         $this->assertSame(0, FlowRunRecord::query()->count());
+    }
+
+    public function test_repeat_event_after_the_claim_expired_is_a_duplicate_of_the_existing_run(): void
+    {
+        Log::spy();
+        $this->bind('regola-1', 'automazione-1');
+
+        $first = $this->dispatcher()->dispatch($this->event());
+        $this->dedup->claims = []; // dedup TTL expired / host pruned its row
+
+        $second = $this->dispatcher()->dispatch($this->event());
+
+        $this->assertSame(
+            ['bindingId' => 'regola-1', 'outcome' => 'duplicate', 'runId' => $first->runIds()[0]],
+            $second->for('regola-1'),
+        );
+        $this->assertSame([], $this->dedup->released, 'the run exists: its claim must not be refunded');
+        $this->assertSame(1, FlowRunRecord::query()->count());
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_run_created_concurrently_with_the_same_key_is_a_duplicate(): void
+    {
+        $this->bind('regola-1', 'automazione-1');
+        $first = $this->dispatcher()->dispatch($this->event());
+        $this->dedup->claims = [];
+
+        // the pre-check misses the run (a concurrent worker inserted it meanwhile): the unique key decides
+        $this->app->instance(RunRepository::class, new LateRunRepository($this->app->make(RunRepository::class)));
+
+        $second = $this->dispatcher()->dispatch($this->event());
+
+        $this->assertSame(
+            ['bindingId' => 'regola-1', 'outcome' => 'duplicate', 'runId' => $first->runIds()[0]],
+            $second->for('regola-1'),
+        );
+        $this->assertSame([], $this->dedup->released);
+    }
+
+    public function test_deferred_outcome_is_logged_without_payload(): void
+    {
+        Log::spy();
+        $this->bind('regola-1', 'automazione-1');
+        $this->gate->script('regola-1', GateDecision::skip('fuori_orario'));
+
+        (new DeferredBindingJob($this->event(), 'regola-1', 1, []))->handle($this->app);
+
+        Log::shouldHaveReceived('info')->withArgs(fn (string $message, array $context): bool => $context === [
+            'binding_id' => 'regola-1',
+            'trigger_type' => self::TYPE,
+            'attempt' => 1,
+            'outcome' => 'skipped',
+            'reason' => 'fuori_orario',
+        ])->once();
+    }
+
+    public function test_invalid_binding_queue_falls_back_to_the_configured_queue(): void
+    {
+        $this->app['config']->set('laravel-flow-connect.dispatch.queue', 'flows');
+        $this->bind('regola-1', 'automazione-1', ['queue' => 5]);
+
+        $report = $this->dispatcher()->dispatch($this->event());
+
+        $this->assertSame('flows', FlowRunRecord::query()->findOrFail($report->runIds()[0])->queue);
     }
 }

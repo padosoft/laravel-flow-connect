@@ -265,7 +265,7 @@ final class EloquentTriggerRepository implements TriggerRepository
     {
         return Automation::query()
             ->where('trigger', $triggerType)
-            ->where('company_id', $scope['company_id'] ?? null)
+            ->when(isset($scope['company_id']), fn ($q) => $q->where('company_id', $scope['company_id']))
             ->where('active', true)
             ->get()
             ->map(fn (Automation $a) => new TriggerBinding(
@@ -283,7 +283,8 @@ $this->app->bind(TriggerRepository::class, EloquentTriggerRepository::class);
 $this->app->bind(TriggerGate::class, AutomationGate::class);
 $this->app->bind(DedupStore::class, DatabaseDedupStore::class);   // unique index on (binding, dedup key)
 
-// wherever the domain event happens
+// wherever the domain event happens — after the transaction commits
+// (e.g. inside DB::afterCommit), so a rollback never leaves queued runs behind
 $report = app(TriggerDispatcher::class)->dispatch(new TriggerEvent(
     type: 'request.created',
     payload: ['request_id' => $request->id],      // ids and plain values only
@@ -295,12 +296,14 @@ $report = app(TriggerDispatcher::class)->dispatch(new TriggerEvent(
 For each binding, in order:
 
 1. **Cycle guard** — a binding already in `$event->chain`, or a chain at `dispatch.max_chain_depth` (3), is `skipped` with reason `cycle`; the gate is not called. A flow that emits a new event passes the run's `metadata['chain']` on as the event's `chain`.
-2. **Gate** — `skip` → `skipped` with the gate's reason; `defer` → a `DeferredBindingJob` delayed by the requested seconds → `deferred`. The job restores the captured execution context (tenant) before anything else and asks the gate again; after `dispatch.max_defers` (3) deferrals the binding is `skipped` with reason `defer_limit`.
-3. **Dedup** — `claim()` returns null → `duplicate`.
+2. **Gate** — `skip` → `skipped` with the gate's reason; `defer` → a `DeferredBindingJob` delayed by the requested seconds → `deferred`. The job restores the captured execution context (tenant) before anything else and asks the gate again; after `dispatch.max_defers` (3) deferrals the binding is `skipped` with reason `defer_limit`. Each deferred evaluation logs its outcome at `info` level (binding id, type, attempt, outcome, reason; never the payload). Keep `defer()` delays within your queue driver's limit (SQS: 900 seconds).
+3. **Dedup** — a run with the same idempotency key already exists (the claim expired or was pruned) → `duplicate` with that `runId`, nothing claimed; otherwise `claim()` returns null → `duplicate`.
 4. **Dispatch** — `dispatchDefinition()` with the event payload as input, idempotency key `sha256(binding id | dedup key)`, `metadata` = the binding's metadata plus `binding_id`, `dedup_key` and `chain` (these three always win), and the queue from `binding->config['queue']` (fallback `dispatch.queue`) → `dispatched` with the `runId`.
-5. **Failure** — anything thrown by the gate, the claim or the dispatch → `failed` with the exception class as reason; the claim is released, a warning is logged **without the payload**, and the remaining bindings still run.
+5. **Failure** — anything thrown by the gate, the claim or the dispatch → `failed` with the exception class as reason; the claim is released, a warning is logged **without the payload**, and the remaining bindings still run. A unique-key clash on the idempotency key (a concurrent worker started the same run) is reported as `duplicate` with that run's id instead.
 
 `DispatchReport::$entries` is a `list<array{bindingId, outcome, reason?, runId?}>`; helpers `runIds()`, `count($outcome)` and `for($bindingId)`.
+
+Bind the host contracts with `bind()`, not `singleton()`, if they hold tenant state: the deferral job builds them inside the restored context, and a singleton would carry one tenant's connection into the next job of a long-running worker. An exception thrown by `bindingsFor()` itself reaches the caller.
 
 **The gate must not consume anything it cannot give back** — it runs before the dedup claim, so a duplicate or a failed dispatch would waste it. Consume quotas in `DedupStore::claim()` and return them in `release()`, which the dispatcher calls when the dispatch fails after a claim.
 
