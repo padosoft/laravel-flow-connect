@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.0.0] — 2026-12-12
+
+Database-driven triggers on top of [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) 3.0 persisted definitions. **Breaking:** requires PHP `^8.5` and core `^3.0`; see [UPGRADE.md](UPGRADE.md).
+
+### Added
+
+- **`TriggerDispatcher::dispatch(TriggerEvent): DispatchReport`** — for every binding the host returns: cycle guard (chain membership and `dispatch.max_chain_depth`), host gate (`skip` / `defer`), dedup claim, then `FlowEngine::dispatchDefinition()` with a stable idempotency key, `metadata` (`binding_id`, `dedup_key`, `chain` plus the binding's own) and the binding's queue. A failing binding is reported as `failed`, its claim released, a warning logged without payload; the others still run. An occurrence whose run already exists (same idempotency key) is reported as `duplicate` with that `runId`.
+- **`Jobs\DeferredBindingJob`** — re-evaluates a deferred binding after the requested delay, inside the execution context (tenant) captured at dispatch; stops after `dispatch.max_defers` with reason `defer_limit`; logs each outcome at `info` without payload.
+- Value objects `TriggerBinding`, `TriggerEvent`, `GateDecision` (`allow` / `skip` / `defer`), `DispatchReport` (`dispatched` / `skipped` / `deferred` / `duplicate` / `failed`).
+- Contracts `TriggerRepository`, `TriggerGate`, `DedupStore` (`claim(TriggerBinding, TriggerEvent): ?string`, `release(string $claimId)`), with standalone defaults `ConfigTriggerRepository`, `AllowAllTriggerGate` and `CacheDedupStore`, bound only when the host has not bound its own.
+- **`Support\ScopedRateLimiter::attempt(string $scope, int $perSecond, ?int $perMinute = null): int`** — 0 when allowed, otherwise the seconds to wait.
+- Config keys `bindings`, `dedup.store`, `dedup.ttl_seconds`, `dispatch.max_chain_depth`, `dispatch.max_defers`, `dispatch.queue`, `rate_limiter.store`.
+
+### Changed
+
+- Requires PHP `^8.5` (was `^8.3`), `padosoft/laravel-flow ^3.0` (was `^2.6`), `minimum-stability: stable`; declares `illuminate/bus`, `illuminate/database` and `illuminate/queue`.
+- CI runs on PHP 8.5 only.
+
 ## [1.1.0] — 2026-09-27
 
 Graph nodes for [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow). Requires core **`^2.6`** (per-port branching and engine-resumed timers).

@@ -180,4 +180,68 @@ return [
         'max_size' => 1000,
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | DB-driven trigger bindings (TriggerDispatcher)
+    |--------------------------------------------------------------------------
+    |
+    | A host normally binds its own Contracts\TriggerRepository (rules from
+    | its database), Contracts\TriggerGate and Contracts\DedupStore. Without
+    | them the package falls back to: bindings from this array, a gate that
+    | allows everything and a cache-based dedup store.
+    |
+    | 'bindings' => [
+    |     'order.placed' => [
+    |         ['id' => 'rule-1', 'definition' => 'fulfill-order', 'version' => null,
+    |          'config' => ['queue' => 'flows'], 'metadata' => ['rule_id' => 1]],
+    |     ],
+    | ],
+    |
+    | `definition` is a definition NAME (string) or the id of one of its rows
+    | (int); `version` null = latest published.
+    |
+    */
+
+    'bindings' => [],
+
+    'dedup' => [
+        // null = the default cache store; use a shared one (redis, database) in production.
+        'store' => env('LARAVEL_FLOW_CONNECT_DEDUP_STORE'),
+        'ttl_seconds' => env('LARAVEL_FLOW_CONNECT_DEDUP_TTL_SECONDS', 86400),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | TriggerDispatcher
+    |--------------------------------------------------------------------------
+    |
+    | `max_chain_depth`: an event whose chain already holds this many bindings
+    | starts nothing more (reason `cycle`), on top of the per-binding check.
+    | `max_defers`: how many times a gate may answer `defer` for one binding
+    | and one event before it is skipped (reason `defer_limit`).
+    | `queue`: queue of the started runs and of the deferral jobs when the
+    | binding does not set `config['queue']` (null = the core's default).
+    |
+    */
+
+    'dispatch' => [
+        'max_chain_depth' => 3,
+        'max_defers' => 3,
+        'queue' => env('LARAVEL_FLOW_CONNECT_DISPATCH_QUEUE'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Scoped rate limiter (Support\ScopedRateLimiter)
+    |--------------------------------------------------------------------------
+    |
+    | Cache store of the per-scope counters. It must be shared by every worker
+    | (redis, database): the array store only limits inside one process.
+    |
+    */
+
+    'rate_limiter' => [
+        'store' => env('LARAVEL_FLOW_CONNECT_RATE_LIMITER_STORE', 'redis'),
+    ],
+
 ];
