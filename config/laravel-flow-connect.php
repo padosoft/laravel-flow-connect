@@ -230,4 +230,18 @@ return [
         'queue' => env('LARAVEL_FLOW_CONNECT_DISPATCH_QUEUE'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Scoped rate limiter (Support\ScopedRateLimiter)
+    |--------------------------------------------------------------------------
+    |
+    | Cache store of the per-scope counters. It must be shared by every worker
+    | (redis, database): the array store only limits inside one process.
+    |
+    */
+
+    'rate_limiter' => [
+        'store' => env('LARAVEL_FLOW_CONNECT_RATE_LIMITER_STORE', 'redis'),
+    ],
+
 ];
