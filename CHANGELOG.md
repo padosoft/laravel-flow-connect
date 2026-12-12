@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [2.0.0] — unreleased
+## [2.0.0] — 2026-12-12
 
 Database-driven triggers on top of [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) 3.0 persisted definitions. **Breaking:** requires PHP `^8.5` and core `^3.0`; see [UPGRADE.md](UPGRADE.md).
 

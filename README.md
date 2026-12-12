@@ -347,7 +347,7 @@ composer install
 composer quality   # Pint + PHPStan (level 8) + PHPUnit Unit & Contract suites
 ```
 
-Until `padosoft/laravel-flow` 3.0.0 is tagged, `composer.json` resolves the core from a `path` repository at `../laravel-flow` (aliased to 3.0.0), so clone the core next to this repository and check out its `v3` branch; CI does the same. Once the tag is on Packagist the `repositories` entry and the CI checkout step go away and the core resolves like any other dependency. On Windows, keep LF line endings (enforced by `.gitattributes`), because Pint checks them.
+On Windows, keep LF line endings (enforced by `.gitattributes`), because Pint checks them.
 
 ## License
 

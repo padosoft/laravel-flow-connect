@@ -29,17 +29,8 @@ jobs:
         with:
           path: laravel-flow-connect
 
-      # TEMPORARY (until padosoft/laravel-flow v3.0.0 is tagged): composer.json
-      # resolves the core from a `path` repository at ../laravel-flow, aliased
-      # to 3.0.0. Check out the core's `v3` branch as that sibling directory.
-      # Remove this step together with the `repositories` entry in
-      # composer.json once `^3.0` resolves from Packagist.
-      - name: Checkout laravel-flow (core, branch v3)
-        uses: actions/checkout@v4
-        with:
-          repository: padosoft/laravel-flow
-          ref: v3
-          path: laravel-flow
+      # padosoft/laravel-flow is resolved as a normal tagged dependency from
+      # Packagist (composer.json requires `^3.0`).
 
       - name: Setup PHP ${{ matrix.php }}
         uses: shivammathur/setup-php@v2
