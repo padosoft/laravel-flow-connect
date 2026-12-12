@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Padosoft\LaravelFlowConnect;
 
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Cache\Factory as CacheFactory;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Routing\Router;
 use Illuminate\Support\ServiceProvider;
+use Padosoft\LaravelFlowConnect\Contracts\DedupStore;
+use Padosoft\LaravelFlowConnect\Contracts\TriggerGate;
+use Padosoft\LaravelFlowConnect\Contracts\TriggerRepository;
 use Padosoft\LaravelFlowConnect\Http\Client\EgressGuard;
 use Padosoft\LaravelFlowConnect\Http\Client\HttpConnectionRegistry;
 use Padosoft\LaravelFlowConnect\Http\WebhookRequestController;
@@ -20,6 +24,9 @@ use Padosoft\LaravelFlowConnect\Nodes\ConditionNode;
 use Padosoft\LaravelFlowConnect\Nodes\DelayNode;
 use Padosoft\LaravelFlowConnect\Nodes\HttpRequestNode;
 use Padosoft\LaravelFlowConnect\Nodes\TransformNode;
+use Padosoft\LaravelFlowConnect\Support\AllowAllTriggerGate;
+use Padosoft\LaravelFlowConnect\Support\CacheDedupStore;
+use Padosoft\LaravelFlowConnect\Support\ConfigTriggerRepository;
 use Padosoft\LaravelFlowConnect\Triggers\EventTrigger;
 use Padosoft\LaravelFlowConnect\Triggers\EventTriggerRegistrar;
 use Padosoft\LaravelFlowConnect\Triggers\ScheduleTrigger;
@@ -70,6 +77,30 @@ final class LaravelFlowConnectServiceProvider extends ServiceProvider
             $hosts = $app->make(ConfigRepository::class)->get('laravel-flow-connect.http.allowed_hosts', []);
 
             return new EgressGuard(is_array($hosts) ? array_values(array_filter($hosts, 'is_string')) : []);
+        });
+
+        $this->registerTriggerDefaults();
+    }
+
+    /**
+     * Standalone defaults for the DB-driven trigger contracts. bindIf(): a
+     * host binding wins whether its provider registers before or after this
+     * one.
+     */
+    private function registerTriggerDefaults(): void
+    {
+        $this->app->bindIf(TriggerRepository::class, ConfigTriggerRepository::class);
+        $this->app->bindIf(TriggerGate::class, AllowAllTriggerGate::class);
+        $this->app->bindIf(DedupStore::class, function (Container $app): CacheDedupStore {
+            $config = $app->make(ConfigRepository::class);
+            $store = $config->get('laravel-flow-connect.dedup.store');
+            $ttl = $config->get('laravel-flow-connect.dedup.ttl_seconds', 86400);
+
+            return new CacheDedupStore(
+                $app->make(CacheFactory::class),
+                is_string($store) && $store !== '' ? $store : null,
+                is_numeric($ttl) ? (int) $ttl : 86400,
+            );
         });
     }
 

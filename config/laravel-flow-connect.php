@@ -180,4 +180,34 @@ return [
         'max_size' => 1000,
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | DB-driven trigger bindings (TriggerDispatcher)
+    |--------------------------------------------------------------------------
+    |
+    | A host normally binds its own Contracts\TriggerRepository (rules from
+    | its database), Contracts\TriggerGate and Contracts\DedupStore. Without
+    | them the package falls back to: bindings from this array, a gate that
+    | allows everything and a cache-based dedup store.
+    |
+    | 'bindings' => [
+    |     'order.placed' => [
+    |         ['id' => 'rule-1', 'definition' => 'fulfill-order', 'version' => null,
+    |          'config' => ['queue' => 'flows'], 'metadata' => ['rule_id' => 1]],
+    |     ],
+    | ],
+    |
+    | `definition` is a definition NAME (string) or the id of one of its rows
+    | (int); `version` null = latest published.
+    |
+    */
+
+    'bindings' => [],
+
+    'dedup' => [
+        // null = the default cache store; use a shared one (redis, database) in production.
+        'store' => env('LARAVEL_FLOW_CONNECT_DEDUP_STORE'),
+        'ttl_seconds' => env('LARAVEL_FLOW_CONNECT_DEDUP_TTL_SECONDS', 86400),
+    ],
+
 ];
