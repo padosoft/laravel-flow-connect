@@ -210,4 +210,24 @@ return [
         'ttl_seconds' => env('LARAVEL_FLOW_CONNECT_DEDUP_TTL_SECONDS', 86400),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | TriggerDispatcher
+    |--------------------------------------------------------------------------
+    |
+    | `max_chain_depth`: an event whose chain already holds this many bindings
+    | starts nothing more (reason `cycle`), on top of the per-binding check.
+    | `max_defers`: how many times a gate may answer `defer` for one binding
+    | and one event before it is skipped (reason `defer_limit`).
+    | `queue`: queue of the started runs and of the deferral jobs when the
+    | binding does not set `config['queue']` (null = the core's default).
+    |
+    */
+
+    'dispatch' => [
+        'max_chain_depth' => 3,
+        'max_defers' => 3,
+        'queue' => env('LARAVEL_FLOW_CONNECT_DISPATCH_QUEUE'),
+    ],
+
 ];
