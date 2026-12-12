@@ -6,7 +6,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/padosoft/laravel-flow-connect/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/padosoft/laravel-flow-connect/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg?style=flat-square)](LICENSE)
 
-Part of the **Laravel Flow 2.0** suite, alongside [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) (the engine), [`padosoft/laravel-flow-ai`](https://github.com/padosoft/laravel-flow-ai) (the AI pack) and [`padosoft/laravel-flow-admin`](https://github.com/padosoft/laravel-flow-admin) (the operator console).
+Part of the **Laravel Flow 3.0** suite, alongside [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) (the engine), [`padosoft/laravel-flow-ai`](https://github.com/padosoft/laravel-flow-ai) (the AI pack) and [`padosoft/laravel-flow-admin`](https://github.com/padosoft/laravel-flow-admin) (the operator console).
 
 ## Why
 
@@ -36,9 +36,11 @@ Once a run has started, it needs building blocks. The package registers five **g
 
 ## Requirements
 
-- PHP `^8.3`
+- PHP `^8.5`
 - Laravel `^13.0`
-- [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) `^2.6` (the condition and delay nodes build on its per-port branching and engine-resumed timers)
+- [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) `^3.0` (persisted definitions, execution context, per-port branching and engine-resumed timers)
+
+Upgrading from 1.x? See [UPGRADE.md](UPGRADE.md).
 
 ## Installation
 
@@ -241,6 +243,76 @@ Schedule::command('flow:resume-due-timers')->everyMinute()->withoutOverlapping()
 
 Splits `items` (a list) into batches of `size` (a positive integer, capped by `batch.max_size`, default 1000): `[1,2,3,4,5]` with size 2 gives `batches` `[[1,2],[3,4],[5]]` and `count` 3. The last batch may be shorter; an empty list gives none. Pair it with core's `flow.foreach` to process a batch per iteration. Pure, so it runs in a dry run.
 
+## DB-driven triggers (`TriggerDispatcher`)
+
+The config triggers above suit a fixed set of flows. When the rules live in the host's database — "when a request is created in company 3, run automation X" — use the dispatcher: the host turns its own events into a `TriggerEvent`, and connect starts every matching **persisted definition** (`FlowEngine::dispatchDefinition`).
+
+The host binds three contracts:
+
+| Contract | Answers | Standalone default |
+|---|---|---|
+| `Contracts\TriggerRepository::bindingsFor(string $type, array $scope = []): iterable<TriggerBinding>` | which rules listen to this event type and scope | `ConfigTriggerRepository` (`laravel-flow-connect.bindings`) |
+| `Contracts\TriggerGate::allows(TriggerBinding, TriggerEvent): GateDecision` | `allow()`, `skip($reason)` or `defer($seconds)` | `AllowAllTriggerGate` |
+| `Contracts\DedupStore::claim(TriggerBinding, TriggerEvent): ?string` / `release(string $claimId)` | has this occurrence already started this rule? | `CacheDedupStore` |
+
+```php
+use Padosoft\LaravelFlowConnect\Contracts\TriggerRepository;
+use Padosoft\LaravelFlowConnect\TriggerBinding;
+
+final class EloquentTriggerRepository implements TriggerRepository
+{
+    public function bindingsFor(string $triggerType, array $scope = []): iterable
+    {
+        return Automation::query()
+            ->where('trigger', $triggerType)
+            ->where('company_id', $scope['company_id'] ?? null)
+            ->where('active', true)
+            ->get()
+            ->map(fn (Automation $a) => new TriggerBinding(
+                id: (string) $a->id,
+                definitionId: $a->flow_definition_name,   // name, or the int id of a version row
+                version: $a->flow_definition_version,     // null = latest published
+                config: ['queue' => 'automations', 'lead_days' => $a->lead_days],
+                metadata: ['automation_id' => $a->id],
+            ));
+    }
+}
+
+// AppServiceProvider::register()
+$this->app->bind(TriggerRepository::class, EloquentTriggerRepository::class);
+$this->app->bind(TriggerGate::class, AutomationGate::class);
+$this->app->bind(DedupStore::class, DatabaseDedupStore::class);   // unique index on (binding, dedup key)
+
+// wherever the domain event happens
+$report = app(TriggerDispatcher::class)->dispatch(new TriggerEvent(
+    type: 'request.created',
+    payload: ['request_id' => $request->id],      // ids and plain values only
+    dedupKey: 'request:'.$request->id,
+    scope: ['company_id' => $request->company_id],
+));
+```
+
+For each binding, in order:
+
+1. **Cycle guard** — a binding already in `$event->chain`, or a chain at `dispatch.max_chain_depth` (3), is `skipped` with reason `cycle`; the gate is not called. A flow that emits a new event passes the run's `metadata['chain']` on as the event's `chain`.
+2. **Gate** — `skip` → `skipped` with the gate's reason; `defer` → a `DeferredBindingJob` delayed by the requested seconds → `deferred`. The job restores the captured execution context (tenant) before anything else and asks the gate again; after `dispatch.max_defers` (3) deferrals the binding is `skipped` with reason `defer_limit`.
+3. **Dedup** — `claim()` returns null → `duplicate`.
+4. **Dispatch** — `dispatchDefinition()` with the event payload as input, idempotency key `sha256(binding id | dedup key)`, `metadata` = the binding's metadata plus `binding_id`, `dedup_key` and `chain` (these three always win), and the queue from `binding->config['queue']` (fallback `dispatch.queue`) → `dispatched` with the `runId`.
+5. **Failure** — anything thrown by the gate, the claim or the dispatch → `failed` with the exception class as reason; the claim is released, a warning is logged **without the payload**, and the remaining bindings still run.
+
+`DispatchReport::$entries` is a `list<array{bindingId, outcome, reason?, runId?}>`; helpers `runIds()`, `count($outcome)` and `for($bindingId)`.
+
+**The gate must not consume anything it cannot give back** — it runs before the dedup claim, so a duplicate or a failed dispatch would waste it. Consume quotas in `DedupStore::claim()` and return them in `release()`, which the dispatcher calls when the dispatch fails after a claim.
+
+### Scoped rate limiter
+
+```php
+$wait = app(ScopedRateLimiter::class)->attempt('company:3', perSecond: 5, perMinute: 100);
+// 0 = go ahead; otherwise the seconds to wait (e.g. re-queue with that delay)
+```
+
+Fixed one-second and one-minute windows per scope on `rate_limiter.store` (redis by default, so every worker shares the counters). Each window is a single atomic increment; a call rejected by the second window does not consume the minute budget.
+
 ## Writing your own trigger source
 
 Implement core's contract and call it from wherever your signal arrives (a queue consumer, an IMAP poller, an MQTT client…):
@@ -261,7 +333,7 @@ final class MqttTrigger implements FlowTrigger
 
 ## Stability
 
-From v1.0.0 the package follows [Semantic Versioning](https://semver.org/). The SemVer-covered surface is the **config schema** (`config/laravel-flow-connect.php`), the **webhook wire format** (route shape, signature header, status codes), the **node types and their port keys** (`connect.http.request`, `connect.transform`, `connect.condition`, `connect.delay`, `connect.batch`), and the `@api` classes: the mapper contracts `Contracts\EventInputMapper` and `Contracts\WebhookInputMapper`, the node classes, and the node exceptions `Exceptions\HttpNodeException`, `InvalidHttpConnectionException`, `EgressDeniedException`, `HttpRequestFailedException` and `MappingException`. Classes marked `@internal` may change in any release: the trigger, registrar, controller and verifier classes, `Exceptions\WebhookVerificationException` and `Http\Client\*`.
+From v1.0.0 the package follows [Semantic Versioning](https://semver.org/). The SemVer-covered surface is the **config schema** (`config/laravel-flow-connect.php`), the **webhook wire format** (route shape, signature header, status codes), the **node types and their port keys** (`connect.http.request`, `connect.transform`, `connect.condition`, `connect.delay`, `connect.batch`), and the `@api` classes: the trigger value objects `TriggerBinding`, `TriggerEvent`, `GateDecision` and `DispatchReport`, the contracts `Contracts\TriggerRepository`, `Contracts\TriggerGate` and `Contracts\DedupStore`, `TriggerDispatcher`, `Support\ScopedRateLimiter`, the mapper contracts `Contracts\EventInputMapper` and `Contracts\WebhookInputMapper`, the node classes, and the node exceptions `Exceptions\HttpNodeException`, `InvalidHttpConnectionException`, `EgressDeniedException`, `HttpRequestFailedException` and `MappingException`. Classes marked `@internal` may change in any release: `Jobs\DeferredBindingJob`, the trigger, registrar, controller and verifier classes, `Exceptions\WebhookVerificationException` and `Http\Client\*`.
 
 ## Development
 
@@ -272,7 +344,7 @@ composer install
 composer quality   # Pint + PHPStan (level 8) + PHPUnit Unit & Contract suites
 ```
 
-Core is resolved from Packagist like any other dependency, so no sibling checkout is needed. On Windows, keep LF line endings (enforced by `.gitattributes`), because Pint checks them.
+Until `padosoft/laravel-flow` 3.0.0 is tagged, `composer.json` resolves the core from a `path` repository at `../laravel-flow` (aliased to 3.0.0), so clone the core next to this repository and check out its `v3` branch; CI does the same. Once the tag is on Packagist the `repositories` entry and the CI checkout step go away and the core resolves like any other dependency. On Windows, keep LF line endings (enforced by `.gitattributes`), because Pint checks them.
 
 ## License
 
