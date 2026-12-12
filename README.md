@@ -6,7 +6,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/padosoft/laravel-flow-connect/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/padosoft/laravel-flow-connect/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg?style=flat-square)](LICENSE)
 
-Part of the **Laravel Flow 3.0** suite, alongside [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) (the engine), [`padosoft/laravel-flow-ai`](https://github.com/padosoft/laravel-flow-ai) (the AI pack) and [`padosoft/laravel-flow-admin`](https://github.com/padosoft/laravel-flow-admin) (the operator console).
+Part of the **Laravel Flow 3.0** suite, alongside [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) (the engine), [`padosoft/laravel-flow-ai`](https://github.com/padosoft/laravel-flow-ai) (the AI pack) and [`padosoft/laravel-flow-studio`](https://github.com/padosoft/laravel-flow-studio) (the visual editor and run inspector).
 
 ## Why
 
