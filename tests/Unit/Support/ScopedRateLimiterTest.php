@@ -107,4 +107,72 @@ final class ScopedRateLimiterTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->limiter()->attempt('', 1);
     }
+
+    public function test_window_limit_allows_max_then_reports_the_seconds_left(): void
+    {
+        $limiter = $this->limiter();
+
+        $this->assertSame(0, $limiter->attemptWindow('company:3', 2, 86400));
+        $this->assertSame(0, $limiter->attemptWindow('company:3', 2, 86400));
+        $this->assertSame(86400, $limiter->attemptWindow('company:3', 2, 86400));
+
+        $this->travel(3600)->seconds();
+        $this->assertSame(82800, $limiter->attemptWindow('company:3', 2, 86400));
+    }
+
+    public function test_window_resets_when_it_expires(): void
+    {
+        $limiter = $this->limiter();
+        $limiter->attemptWindow('company:3', 1, 3600);
+        $this->assertGreaterThan(0, $limiter->attemptWindow('company:3', 1, 3600));
+
+        $this->travel(3600)->seconds();
+
+        $this->assertSame(0, $limiter->attemptWindow('company:3', 1, 3600));
+    }
+
+    public function test_remaining_does_not_take_a_slot(): void
+    {
+        $limiter = $this->limiter();
+
+        $this->assertSame(3, $limiter->remaining('company:3', 3, 86400));
+        $this->assertSame(3, $limiter->remaining('company:3', 3, 86400));
+        $limiter->attemptWindow('company:3', 3, 86400);
+        $this->assertSame(2, $limiter->remaining('company:3', 3, 86400));
+        $limiter->attemptWindow('company:3', 3, 86400);
+        $limiter->attemptWindow('company:3', 3, 86400);
+        $limiter->attemptWindow('company:3', 3, 86400);
+        $this->assertSame(0, $limiter->remaining('company:3', 3, 86400));
+    }
+
+    public function test_window_scopes_and_window_lengths_are_independent(): void
+    {
+        $limiter = $this->limiter();
+        $limiter->attemptWindow('company:3', 1, 86400);
+
+        $this->assertSame(0, $limiter->attemptWindow('company:4', 1, 86400));
+        $this->assertSame(0, $limiter->attemptWindow('company:3', 1, 3600));
+        $this->assertSame(0, $limiter->attempt('company:3', 1));
+    }
+
+    public function test_window_arguments_are_validated(): void
+    {
+        $limiter = $this->limiter();
+
+        foreach ([[' ', 1, 60], ['a', 0, 60], ['a', 1, 0]] as [$scope, $max, $window]) {
+            try {
+                $limiter->attemptWindow($scope, $max, $window);
+                $this->fail('attemptWindow accepted bad arguments');
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+
+            try {
+                $limiter->remaining($scope, $max, $window);
+                $this->fail('remaining accepted bad arguments');
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
 }

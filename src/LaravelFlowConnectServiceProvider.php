@@ -12,6 +12,7 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Routing\Router;
 use Illuminate\Support\ServiceProvider;
+use Padosoft\LaravelFlowConnect\Console\RunSchedulesCommand;
 use Padosoft\LaravelFlowConnect\Contracts\DedupStore;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerGate;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerRepository;
@@ -148,6 +149,8 @@ final class LaravelFlowConnectServiceProvider extends ServiceProvider
         if (! $this->app->runningInConsole()) {
             return;
         }
+
+        $this->commands([RunSchedulesCommand::class]);
 
         $this->publishes([
             __DIR__.'/../config/laravel-flow-connect.php' => $this->app->configPath('laravel-flow-connect.php'),

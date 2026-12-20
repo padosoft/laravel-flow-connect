@@ -316,6 +316,63 @@ $wait = app(ScopedRateLimiter::class)->attempt('company:3', perSecond: 5, perMin
 
 Fixed one-second and one-minute windows per scope on `rate_limiter.store` (redis by default, so every worker shares the counters). Each window is a single atomic increment; a call rejected by the second window does not consume the minute budget.
 
+### Request trigger
+
+Start one binding by hand — a button, a chat command, an API call of the host — with `RequestTrigger`. It listens to nothing; the caller picks the binding and supplies an idempotency key, and the cycle guard, gate, dedup and idempotency apply as for any other trigger (`TriggerDispatcher::dispatchBinding()` is the same pipeline for a single binding).
+
+```php
+$report = app(RequestTrigger::class)->fire(
+    binding: $binding,                       // a TriggerBinding the host already holds
+    input: ['month' => '2026-11'],           // becomes the run input
+    idempotencyKey: 'chat:'.$messageId,      // same key = same run, never twice
+    scope: ['company_id' => 3],
+);
+```
+
+The event type is `TriggerTypes::REQUEST` (`richiesta`). An empty key throws `InvalidArgumentException`.
+
+### Scheduled triggers from the database
+
+Bindings of type `TriggerTypes::SCHEDULE` (`orario`) carry a calendar in their `config`:
+
+```php
+new TriggerBinding('weekly-report', 'weekly-report-flow', null, config: [
+    'calendar' => ['frequency' => 'weekdays', 'days' => [1], 'time' => '08:30', 'timezone' => 'Europe/Rome'],
+    'input' => ['scope' => 'all'],       // merged into the run input
+    'scope' => ['company_id' => 3],      // event scope for the gate
+    'catch_up_minutes' => 120,           // optional look-back, 0..1440
+]);
+```
+
+The host schedules one command (every minute is fine); connect ships an optional `flow-connect:run-schedules --window=15` that calls `ScheduledTriggerRunner::run($now, $windowMinutes = 15, $triggerType = 'orario', ?HolidayProvider $holidays = null)`. Every occurrence in `(now − window − catch_up, now]` becomes one `TriggerEvent` with payload `input + {scheduled_for, scheduled_for_utc}` (ISO 8601) and dedup key `orario:{binding id}:{Y-m-d\TH:i in UTC}`, so a second pass over the same occurrence is `duplicate` and starts nothing. A binding with a missing or invalid `calendar` is reported as `skipped` with reason `invalid_calendar`. Bind your own `HolidayProvider` in the container for `last_business_day`.
+
+### Calendar rules
+
+`CalendarRule::fromArray(['frequency' => ..., 'time' => 'HH:MM', 'timezone' => 'Europe/Rome', ...])`:
+
+| `frequency` | extra keys | fires |
+|---|---|---|
+| `daily` | — | every day |
+| `weekdays` | `days`: ISO 1 (Mon) … 7 (Sun) | on those weekdays |
+| `monthday` | `day_of_month`: 1..31 | that day; shorter months use their last day |
+| `last_business_day` | — | last Mon–Fri of the month that is not a holiday for the `HolidayProvider` |
+
+`errorsFor($rule)` returns the error codes (`frequency`, `days`, `day_of_month`, `time`, `timezone`) so a host can validate before saving; `occurrencesBetween($from, $to)` and `nextOccurrences($after, $count)` return UTC instants. Daylight saving time: a local time that does not exist (spring forward) fires at the first valid instant after the gap; an ambiguous one (fall back) fires once, on its first occurrence.
+
+### Window limits
+
+```php
+$limiter = app(ScopedRateLimiter::class);
+
+if (($wait = $limiter->attemptWindow('company:3', max: 200, windowSeconds: 86400)) > 0) {
+    // 200 launches a day reached: $wait = seconds until the window resets
+}
+
+$left = $limiter->remaining('company:3', 200, 86400);   // does not take a slot
+```
+
+Fixed window starting at the first call, atomic increment, same cache store as `attempt()`.
+
 ## Writing your own trigger source
 
 Implement core's contract and call it from wherever your signal arrives (a queue consumer, an IMAP poller, an MQTT client…):

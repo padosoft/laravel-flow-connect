@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-20
+
+On-demand and calendar-scheduled procedures. Additive and backward compatible: `TriggerDispatcher::dispatch()` behaves exactly as in 2.0; requires core `^3.0` (no 3.1 API).
+
+### Added
+
+- **`Schedule\CalendarRule`** — `daily`, `weekdays` (ISO days), `monthday` (short months fall on their last day) and `last_business_day` (skips weekends and the dates a `Contracts\HolidayProvider` flags) at a local `HH:MM` in an IANA timezone. `fromArray()`, `errorsFor()` (codes `frequency`, `days`, `day_of_month`, `time`, `timezone`), `toArray()`, `occurrencesBetween()` over `(from, to]` and `nextOccurrences()` (max 50), as UTC instants. Daylight saving time: a missing local time fires at the first valid instant after the gap, an ambiguous one on its first occurrence.
+- **`Contracts\HolidayProvider::isHoliday(DateTimeImmutable $localDate): bool`**.
+- **`TriggerDispatcher::dispatchBinding(TriggerBinding, TriggerEvent): DispatchReport`** — the steps of `dispatch()` (cycle guard, gate, dedup, idempotency, start, errors) for one binding the caller holds.
+- **`Triggers\TriggerTypes`** (`REQUEST = 'richiesta'`, `SCHEDULE = 'orario'`) and **`Triggers\RequestTrigger::fire()`** — start one binding on demand with an idempotency key.
+- **`Schedule\ScheduledTriggerRunner::run()`** — fires the schedule bindings due in `(now − window − catch_up, now]`, one event per occurrence with the stable dedup key `{type}:{binding id}:{Y-m-d\TH:i UTC}`; a binding with a missing or invalid `calendar` is reported as `skipped` / `invalid_calendar`.
+- Optional command `flow-connect:run-schedules --window=15 --type=orario`.
+- **`Support\ScopedRateLimiter::attemptWindow()`** and **`remaining()`** — fixed long windows (e.g. 200 launches a day per customer).
+
 ## [2.0.0] — 2026-12-12
 
 Database-driven triggers on top of [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) 3.0 persisted definitions. **Breaking:** requires PHP `^8.5` and core `^3.0`; see [UPGRADE.md](UPGRADE.md).

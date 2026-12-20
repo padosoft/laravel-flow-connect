@@ -61,6 +61,50 @@ final class ScopedRateLimiter
         return $this->take($limiter, $base.':m', $perMinute, 60);
     }
 
+    /**
+     * Take one slot in a long fixed window (hour, day…), e.g. 200 launches a
+     * day per customer: `attemptWindow('company:3', 200, 86400)`. The window
+     * starts at the first call and the increment is atomic, like `attempt()`.
+     *
+     * @return int 0 when the call may proceed, otherwise the seconds until the window resets
+     */
+    public function attemptWindow(string $scope, int $max, int $windowSeconds): int
+    {
+        $this->assertWindow($scope, $max, $windowSeconds);
+
+        return $this->take($this->limiter(), $this->windowKey($scope, $windowSeconds), $max, $windowSeconds);
+    }
+
+    /**
+     * Slots left in the current window, without taking one.
+     */
+    public function remaining(string $scope, int $max, int $windowSeconds): int
+    {
+        $this->assertWindow($scope, $max, $windowSeconds);
+
+        return max(0, $max - $this->limiter()->attempts($this->windowKey($scope, $windowSeconds)));
+    }
+
+    private function windowKey(string $scope, int $windowSeconds): string
+    {
+        return self::PREFIX.$scope.':w'.$windowSeconds;
+    }
+
+    private function assertWindow(string $scope, int $max, int $windowSeconds): void
+    {
+        if (trim($scope) === '') {
+            throw new InvalidArgumentException('The rate limiter scope must not be empty.');
+        }
+
+        if ($max < 1) {
+            throw new InvalidArgumentException(sprintf('max must be at least 1, got %d.', $max));
+        }
+
+        if ($windowSeconds < 1) {
+            throw new InvalidArgumentException(sprintf('windowSeconds must be at least 1, got %d.', $windowSeconds));
+        }
+    }
+
     private function take(RateLimiter $limiter, string $key, int $max, int $decaySeconds): int
     {
         if ($limiter->hit($key, $decaySeconds) <= $max) {

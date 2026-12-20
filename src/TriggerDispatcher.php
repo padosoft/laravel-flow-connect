@@ -75,6 +75,16 @@ final class TriggerDispatcher
     }
 
     /**
+     * The same steps as {@see self::dispatch()} (cycle guard, gate, dedup,
+     * idempotency, start, errors) for one binding the caller already holds —
+     * a manual request or a due schedule — without asking the repository.
+     */
+    public function dispatchBinding(TriggerBinding $binding, TriggerEvent $event): DispatchReport
+    {
+        return new DispatchReport([$this->process($binding, $event, 0)]);
+    }
+
+    /**
      * Re-evaluate one binding after a gate deferral. A binding that no longer
      * exists (deleted, disabled, out of scope) yields an empty report.
      *
