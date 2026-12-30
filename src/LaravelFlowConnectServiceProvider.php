@@ -12,6 +12,7 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Routing\Router;
 use Illuminate\Support\ServiceProvider;
+use Padosoft\LaravelFlow\Contracts\ExecutionContextResolver;
 use Padosoft\LaravelFlowConnect\Console\RunSchedulesCommand;
 use Padosoft\LaravelFlowConnect\Contracts\DedupStore;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerGate;
@@ -28,6 +29,7 @@ use Padosoft\LaravelFlowConnect\Nodes\TransformNode;
 use Padosoft\LaravelFlowConnect\Support\AllowAllTriggerGate;
 use Padosoft\LaravelFlowConnect\Support\CacheDedupStore;
 use Padosoft\LaravelFlowConnect\Support\ConfigTriggerRepository;
+use Padosoft\LaravelFlowConnect\Support\TriggerContext;
 use Padosoft\LaravelFlowConnect\Triggers\EventTrigger;
 use Padosoft\LaravelFlowConnect\Triggers\EventTriggerRegistrar;
 use Padosoft\LaravelFlowConnect\Triggers\ScheduleTrigger;
@@ -61,10 +63,10 @@ final class LaravelFlowConnectServiceProvider extends ServiceProvider
         );
 
         $this->app->singleton(ScheduleTrigger::class);
-        $this->app->singleton(ScheduleTriggerRegistrar::class, fn (Container $app): ScheduleTriggerRegistrar => new ScheduleTriggerRegistrar($app->make(ScheduleTrigger::class)));
+        $this->app->singleton(ScheduleTriggerRegistrar::class, fn (Container $app): ScheduleTriggerRegistrar => new ScheduleTriggerRegistrar($app->make(ScheduleTrigger::class), $app->make(TriggerContext::class)));
 
         $this->app->singleton(EventTrigger::class);
-        $this->app->singleton(EventTriggerRegistrar::class, fn (Container $app): EventTriggerRegistrar => new EventTriggerRegistrar($app->make(EventTrigger::class), $app));
+        $this->app->singleton(EventTriggerRegistrar::class, fn (Container $app): EventTriggerRegistrar => new EventTriggerRegistrar($app->make(EventTrigger::class), $app, $app->make(TriggerContext::class)));
 
         $this->app->singleton(WebhookTrigger::class);
         $this->app->singleton(WebhookRequestVerifier::class, fn (Container $app): WebhookRequestVerifier => new WebhookRequestVerifier($app->make(CacheRepository::class)));
@@ -97,10 +99,15 @@ final class LaravelFlowConnectServiceProvider extends ServiceProvider
             $store = $config->get('laravel-flow-connect.dedup.store');
             $ttl = $config->get('laravel-flow-connect.dedup.ttl_seconds', 86400);
 
+            $context = $app->bound(ExecutionContextResolver::class)
+                ? $app->make(ExecutionContextResolver::class)
+                : null;
+
             return new CacheDedupStore(
                 $app->make(CacheFactory::class),
                 is_string($store) && $store !== '' ? $store : null,
                 is_numeric($ttl) ? (int) $ttl : 86400,
+                $context,
             );
         });
     }

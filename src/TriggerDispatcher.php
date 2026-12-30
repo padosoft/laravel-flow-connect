@@ -10,6 +10,7 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Padosoft\LaravelFlow\Contracts\ExecutionContextResolver;
+use Padosoft\LaravelFlow\Contracts\FlowStore;
 use Padosoft\LaravelFlow\Contracts\RunRepository;
 use Padosoft\LaravelFlow\FlowEngine;
 use Padosoft\LaravelFlow\FlowExecutionOptions;
@@ -17,6 +18,7 @@ use Padosoft\LaravelFlowConnect\Contracts\DedupStore;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerGate;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerRepository;
 use Padosoft\LaravelFlowConnect\Jobs\DeferredBindingJob;
+use Padosoft\LaravelFlowConnect\Support\TriggerContext;
 use Throwable;
 
 /**
@@ -61,6 +63,7 @@ final class TriggerDispatcher
         private readonly BusDispatcher $bus,
         private readonly ConfigRepository $config,
         private readonly Container $container,
+        private readonly TriggerContext $triggerContext,
     ) {}
 
     public function dispatch(TriggerEvent $event): DispatchReport
@@ -110,6 +113,20 @@ final class TriggerDispatcher
             return ['bindingId' => $binding->id, 'outcome' => DispatchReport::SKIPPED, 'reason' => self::REASON_CYCLE];
         }
 
+        $bindingContext = TriggerContext::fromConfig($binding->config['context'] ?? null);
+
+        if ($bindingContext === false) {
+            return ['bindingId' => $binding->id, 'outcome' => DispatchReport::FAILED, 'reason' => 'invalid_context'];
+        }
+
+        return $this->triggerContext->run($bindingContext ?? [], fn (): array => $this->evaluate($binding, $event, $attempt));
+    }
+
+    /**
+     * @return array{bindingId: string, outcome: 'dispatched'|'skipped'|'deferred'|'duplicate'|'failed', reason?: string, runId?: string}
+     */
+    private function evaluate(TriggerBinding $binding, TriggerEvent $event, int $attempt): array
+    {
         $claimId = null;
 
         try {
@@ -136,6 +153,8 @@ final class TriggerDispatcher
                 return ['bindingId' => $binding->id, 'outcome' => DispatchReport::DUPLICATE];
             }
 
+            $knownBeforeDispatch = $this->existingRunId($idempotencyKey);
+
             $runId = $this->engine->dispatchDefinition(
                 $binding->definitionId,
                 $binding->version,
@@ -146,6 +165,13 @@ final class TriggerDispatcher
                     queue: $this->queueFor($binding),
                 ),
             );
+
+            // Core 3.1+ returns the existing run for a reused key instead of
+            // throwing. If that run was already stored before this dispatch,
+            // the occurrence is a duplicate.
+            if ($knownBeforeDispatch !== null && $knownBeforeDispatch === $runId) {
+                return ['bindingId' => $binding->id, 'outcome' => DispatchReport::DUPLICATE, 'runId' => $runId];
+            }
 
             return ['bindingId' => $binding->id, 'outcome' => DispatchReport::DISPATCHED, 'runId' => $runId];
         } catch (Throwable $e) {
@@ -227,6 +253,14 @@ final class TriggerDispatcher
     private function existingRunId(string $idempotencyKey): ?string
     {
         try {
+            if ($this->container->bound(FlowStore::class)) {
+                $fromStore = $this->container->make(FlowStore::class)->runs()->findByIdempotencyKey($idempotencyKey)?->id;
+
+                if ($fromStore !== null) {
+                    return $fromStore;
+                }
+            }
+
             /** @var RunRepository $runs */
             $runs = $this->container->make(RunRepository::class);
 

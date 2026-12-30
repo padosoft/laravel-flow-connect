@@ -38,7 +38,7 @@ final class WebhookTriggerConfig
 
     /**
      * @param  array<array-key, mixed>  $entry  the raw `triggers[$slug]` config value
-     * @return array{flow: string, secret: string, mapperClass: class-string<WebhookInputMapper>|null}|null null means invalid — caller decides how to report it
+     * @return array{flow: string, secret: string, mapperClass: class-string<WebhookInputMapper>|null, context: array<string, mixed>}|null null means invalid — caller decides how to report it
      */
     public static function validateEntry(int|string $slug, array $entry): ?array
     {
@@ -49,6 +49,7 @@ final class WebhookTriggerConfig
         $flow = $entry['flow'] ?? null;
         $secret = $entry['secret'] ?? null;
         $mapperClass = $entry['mapper'] ?? null;
+        $context = $entry['context'] ?? null;
 
         if (! is_string($flow) || trim($flow) === '') {
             return null;
@@ -68,8 +69,12 @@ final class WebhookTriggerConfig
             return null;
         }
 
+        if ($context !== null && ! is_array($context)) {
+            return null;
+        }
+
         /** @var class-string<WebhookInputMapper>|null $mapperClass */
-        return ['flow' => $flow, 'secret' => $secret, 'mapperClass' => $mapperClass];
+        return ['flow' => $flow, 'secret' => $secret, 'mapperClass' => $mapperClass, 'context' => is_array($context) ? $context : []];
     }
 
     public static function isValidSlug(int|string $slug): bool

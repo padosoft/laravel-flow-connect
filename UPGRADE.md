@@ -1,5 +1,20 @@
 # Upgrade guide
 
+## 2.1 → 2.2
+
+2.2 is additive. Requires [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) `^3.2`.
+
+Owned store (`persistence.mode` omitted or `owned`): no action. Trigger config, webhook wire format, node types and `@api` signatures are unchanged. `connect.http.request` now declares external effects; owned mode ignores that marker.
+
+Embedded mode (`persistence.mode = embedded`):
+
+- Publish and run `laravel-flow-embedded-migrations`.
+- Bind `ExecutionContextResolver` so `restore()` enters the tenant before any query and sets core's `TenantStamp`.
+- Put `context` (the same array `capture()` would return) on cron, event and webhook trigger entries that start a run outside a tenant request.
+- Put `config['context']` on each `TriggerBinding` the schedule sweeper lists.
+- Bind `Contracts\SystemTriggerRepository` so `flow-connect:run-schedules` can list bindings under PostgreSQL row security through `embedded.system_connection`.
+- Keep `flow:resume-due-timers` scheduled: core 3.2 already resumes delay nodes through `SystemRunLookup` and `system_connection`.
+
 ## 1.x → 2.0
 
 2.0 adds database-driven triggers and moves to the Laravel Flow 3.0 platform. There are no compatibility shims.

@@ -48,6 +48,10 @@ jobs:
         working-directory: laravel-flow-connect
         run: composer update --prefer-dist --no-interaction --no-progress
 
+      - name: Assert laravel-flow 3.2
+        working-directory: laravel-flow-connect
+        run: composer show padosoft/laravel-flow | grep -E 'versions\s*:\s*\*\s*v?3\.2'
+
       - name: Run Pint (style check)
         working-directory: laravel-flow-connect
         run: composer format:test

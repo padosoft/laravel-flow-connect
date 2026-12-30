@@ -24,6 +24,7 @@ return [
     |
     | 'schedule_triggers' => [
     |     ['flow' => 'daily-report', 'cron' => '0 6 * * *', 'input' => ['range' => 'yesterday']],
+    |     ['flow' => 'acme-digest', 'cron' => '0 8 * * *', 'context' => ['tenant' => 'acme']],
     | ],
     |
     */
@@ -93,7 +94,7 @@ return [
     | 'webhook' => [
     |     'enabled' => true,
     |     'triggers' => [
-    |         'order-webhook' => ['flow' => 'fulfill-order', 'secret' => env('ORDER_WEBHOOK_SECRET'), 'mapper' => \App\Flow\OrderWebhookMapper::class],
+    |         'order-webhook' => ['flow' => 'fulfill-order', 'secret' => env('ORDER_WEBHOOK_SECRET'), 'mapper' => \App\Flow\OrderWebhookMapper::class, 'context' => ['tenant' => 'acme']],
     |     ],
     | ],
     |

@@ -6,10 +6,13 @@ namespace Padosoft\LaravelFlowConnect\Schedule;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
 use Padosoft\LaravelFlowConnect\Contracts\HolidayProvider;
+use Padosoft\LaravelFlowConnect\Contracts\SystemTriggerRepository;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerRepository;
 use Padosoft\LaravelFlowConnect\DispatchReport;
+use Padosoft\LaravelFlowConnect\Support\EmbeddedScheduleGuard;
 use Padosoft\LaravelFlowConnect\TriggerBinding;
 use Padosoft\LaravelFlowConnect\TriggerDispatcher;
 use Padosoft\LaravelFlowConnect\TriggerEvent;
@@ -45,6 +48,7 @@ final class ScheduledTriggerRunner
     public function __construct(
         private readonly TriggerRepository $repository,
         private readonly TriggerDispatcher $dispatcher,
+        private readonly Container $container,
     ) {}
 
     public function run(
@@ -59,7 +63,7 @@ final class ScheduledTriggerRunner
 
         $entries = [];
 
-        foreach ($this->repository->bindingsFor($triggerType) as $binding) {
+        foreach ($this->bindings($triggerType) as $binding) {
             $rule = $this->ruleOf($binding);
 
             if ($rule === null) {
@@ -78,6 +82,18 @@ final class ScheduledTriggerRunner
         }
 
         return new DispatchReport($entries);
+    }
+
+    /**
+     * @return iterable<TriggerBinding>
+     */
+    private function bindings(string $triggerType): iterable
+    {
+        if (EmbeddedScheduleGuard::isEmbedded() && $this->container->bound(SystemTriggerRepository::class)) {
+            return $this->container->make(SystemTriggerRepository::class)->bindingsForSystem($triggerType);
+        }
+
+        return $this->repository->bindingsFor($triggerType);
     }
 
     private function ruleOf(TriggerBinding $binding): ?CalendarRule

@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-30
+
+Embedded-mode compatibility with [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) 3.2. Additive and backward compatible for hosts that stay on the owned store. Requires core `^3.2` (`DeclaresExternalEffects`, `TenantStamp`).
+
+### Added
+
+- **`connect.http.request` implements `Node\DeclaresExternalEffects`**: in embedded mode the HTTP call runs with no open store transaction (close, call, reopen, write the node row). An already-open host transaction refuses the call. Owned mode is unchanged.
+- Optional **`context`** (execution-context array, typically `['tenant' => '…']`) on `schedule_triggers`, `event_triggers` and webhook `triggers` entries. The trigger restores that context through core's `ExecutionContextResolver` and copies the tenant onto `TenantStamp` before `Flow::dispatch()`. Omitted `context` keeps the tenant already active in the process.
+- **`TriggerBinding::$config['context']`**: `TriggerDispatcher` restores it before the gate, the idempotency lookup and `dispatchDefinition()`, so a system sweeper can start each tenant's run in that tenant.
+- **`Contracts\SystemTriggerRepository::bindingsForSystem()`**: optional cross-tenant listing for `ScheduledTriggerRunner` in embedded mode. Bind it to read schedule bindings through `laravel-flow.embedded.system_connection` (`BYPASSRLS`).
+- **`flow-connect:run-schedules`** fails explicitly in embedded mode when PostgreSQL row security hides Flow rows and `embedded.system_connection` is missing or is not `BYPASSRLS`, instead of reporting zero due bindings.
+- **`CacheDedupStore`** includes the captured execution context in the claim key when that context is non-empty, so two tenants that reuse a binding id do not share a claim. An empty context keeps the 2.1 key.
+
+### Fixed
+
+- A reused idempotency key that core 3.1+ answers with the existing run id is reported as `duplicate`, including when the pre-check raced with another worker.
+
+### Notes
+
+- Owned hosts need no config change. Embedded hosts publish `laravel-flow-embedded-migrations`, bind a tenant-aware `ExecutionContextResolver` that also sets `TenantStamp`, and schedule `flow:resume-due-timers` with `embedded.system_connection` as core 3.2 requires.
+- Delay nodes keep using core's timer sweeper; that command already loads runs through `SystemRunLookup`.
+
 ## [2.1.0] — 2026-12-20
 
 On-demand and calendar-scheduled procedures. Additive and backward compatible: `TriggerDispatcher::dispatch()` behaves exactly as in 2.0; requires core `^3.0` (no 3.1 API).
