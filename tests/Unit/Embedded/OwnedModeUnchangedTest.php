@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Padosoft\LaravelFlowConnect\Tests\Unit\Embedded;
 
+use Padosoft\LaravelFlow\Contracts\ExecutionContextResolver;
 use Padosoft\LaravelFlow\Models\FlowRunRecord;
 use Padosoft\LaravelFlowConnect\Support\CacheDedupStore;
+use Padosoft\LaravelFlowConnect\Support\TriggerContext;
+use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\ConflictingCaptureResolver;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\DispatchingTestCase;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\RecordingContextResolver;
 use Padosoft\LaravelFlowConnect\TriggerBinding;
@@ -44,5 +47,25 @@ final class OwnedModeUnchangedTest extends DispatchingTestCase
         $claim = $store->claim($binding, $event);
 
         $this->assertSame('flow-connect:dedup:'.sha1('b1').':'.sha1('k'), $claim);
+    }
+
+    public function test_captured_context_with_disagreeing_tenant_keys_still_starts_the_trigger(): void
+    {
+        $this->app->instance(ExecutionContextResolver::class, new ConflictingCaptureResolver);
+        $started = false;
+
+        $this->app->make(TriggerContext::class)->run([], function () use (&$started): void {
+            $started = true;
+        });
+
+        $this->assertTrue($started);
+
+        $report = $this->app->make(TriggerDispatcher::class)->dispatchBinding(
+            new TriggerBinding('regola-1', 'automazione-1', null, []),
+            new TriggerEvent('richiesta', ['id' => 1], 'k:owned-conflict'),
+        );
+
+        $this->assertSame('dispatched', $report->for('regola-1')['outcome'] ?? null);
+        $this->assertSame(1, FlowRunRecord::query()->count());
     }
 }

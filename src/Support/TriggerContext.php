@@ -48,22 +48,24 @@ final class TriggerContext
         $previous = $stamp?->tenantId();
 
         try {
+            if (! EmbeddedScheduleGuard::isEmbedded($this->config())) {
+                if ($context === []) {
+                    return $callback();
+                }
+
+                return $this->resolver()->restore($context, $callback);
+            }
+
             if ($context === []) {
                 $this->activateStamp($this->resolver()->capture());
 
                 return $callback();
             }
 
-            $tenant = EmbeddedScheduleGuard::isEmbedded($this->config())
-                ? $this->requireTenant($context)
-                : $this->optionalTenant($context);
+            $tenant = $this->requireTenant($context);
 
             return $this->resolver()->restore($context, function () use ($tenant, $callback): mixed {
-                if ($tenant !== null) {
-                    $this->arrayStamp()?->setTenantId($tenant);
-                } else {
-                    $this->activateStamp($this->resolver()->capture());
-                }
+                $this->arrayStamp()?->setTenantId($tenant);
 
                 return $callback();
             });
@@ -172,7 +174,7 @@ final class TriggerContext
         }
 
         $keys = array_values(array_unique(['tenant', 'org_id', $tenantKey]));
-        $found = [];
+        $tenant = null;
 
         foreach ($keys as $key) {
             if (! array_key_exists($key, $context)) {
@@ -189,21 +191,17 @@ final class TriggerContext
                 continue;
             }
 
-            $found[$value] = true;
-        }
-
-        if (count($found) > 1) {
-            throw new InvalidArgumentException('Embedded trigger context names more than one tenant.');
-        }
-
-        if ($found === []) {
-            if ($required) {
-                throw new InvalidArgumentException('An embedded trigger context needs a non-empty tenant string.');
+            if ($tenant !== null && $tenant !== $value) {
+                throw new InvalidArgumentException('Embedded trigger context names more than one tenant.');
             }
 
-            return null;
+            $tenant ??= $value;
         }
 
-        return array_key_first($found);
+        if ($tenant === null && $required) {
+            throw new InvalidArgumentException('An embedded trigger context needs a non-empty tenant string.');
+        }
+
+        return $tenant;
     }
 }

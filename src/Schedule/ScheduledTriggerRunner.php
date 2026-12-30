@@ -141,7 +141,7 @@ final class ScheduledTriggerRunner
             $this->container()->make(TriggerContext::class)->requireTenant($context);
 
             return null;
-        } catch (InvalidArgumentException) {
+        } catch (Throwable) {
             return 'invalid_context';
         }
     }

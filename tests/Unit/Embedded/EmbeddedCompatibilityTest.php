@@ -222,6 +222,23 @@ final class EmbeddedCompatibilityTest extends TestCase
         LeakyStampResolver::$tenant = null;
     }
 
+    public function test_numeric_tenant_string_is_preserved(): void
+    {
+        $stamp = $this->app->make(TenantStamp::class);
+        $this->assertInstanceOf(ArrayTenantStamp::class, $stamp);
+
+        $seen = null;
+        $this->app->make(TriggerContext::class)->run(
+            ['tenant' => '123'],
+            function () use ($stamp, &$seen): void {
+                $seen = $stamp->tenantId();
+            },
+        );
+
+        $this->assertSame('123', $seen);
+        $this->assertIsString($seen);
+    }
+
     public function test_embedded_schedule_binding_without_context_fails(): void
     {
         $this->system->add(TriggerTypes::SCHEDULE, new TriggerBinding('orario-1', 'automazione-1', null, [
