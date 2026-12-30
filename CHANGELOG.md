@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-30
+
+Embedded-mode compatibility with [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) 3.2. Additive for hosts that stay on the owned store. Requires core `^3.2` (`DeclaresExternalEffects`, `TenantStamp`).
+
+### Added
+
+- **`connect.http.request` implements `Node\DeclaresExternalEffects`**: in embedded mode the HTTP call runs with no open store transaction (close, call, reopen, write the node row). An already-open host transaction refuses the call. Owned mode is unchanged.
+- Optional **`context`** on `schedule_triggers`, `event_triggers` and webhook `triggers`. After the webhook signature is verified, the mapper and `Flow::dispatch()` run inside `ExecutionContextResolver::restore()`. The tenant is taken only from that config `context` (or from the tenant already active in the process). It is never read from the webhook payload, headers or event object. In embedded mode an explicit `context` must contain exactly one non-empty tenant string among `tenant`, `org_id` and `persistence.tenant_key`; disagreeing keys fail the trigger. `TriggerContext` always restores the previous `ArrayTenantStamp` value afterwards.
+- **`TriggerBinding::$config['context']`**: only in embedded mode, `TriggerDispatcher` restores it before the gate, the idempotency lookup and `dispatchDefinition()`. A restore failure fails that binding and the scan continues. In owned mode `config` stays free-form host data and `context` is ignored. Owned mode also leaves the captured execution context unanalysed, matching 2.1. A numeric tenant string such as `"123"` stays a string.
+- **`Contracts\SystemTriggerRepository::bindingsForSystem()`**: embedded schedule listing across tenants, typically on `laravel-flow.embedded.system_connection` (`BYPASSRLS`). If `system_connection` is set and this contract is not bound, `ScheduledTriggerRunner::run()` fails. An embedded schedule binding without a valid `config['context']` is reported as `failed`.
+- **`ScheduledTriggerRunner::run()`** applies the RLS guard itself. PostgreSQL row security is detected on `flow_runs` / `flow_run_nodes`, matching core. A host store with its own tables sets `laravel-flow-connect.embedded.row_security` to declare RLS; without that flag those tables are not inspected.
+- **`CacheDedupStore`**: in embedded mode only, the claim key includes the current tenant. Owned mode keeps the 2.1 key.
+
+### Fixed
+
+- A reused idempotency key that core 3.1+ answers with the existing run id is reported as `duplicate`, including when the pre-check raced with another worker. This applies in owned and embedded mode.
+
+### Changed
+
+- `TriggerDispatcher` and `ScheduledTriggerRunner` gained optional trailing constructor parameters with a `null` default, resolved from the container, so existing `new` calls keep working.
+
+### Notes
+
+- Owned hosts need no config change. Embedded hosts publish `laravel-flow-embedded-migrations`, bind a tenant-aware `ExecutionContextResolver` that also sets `TenantStamp`, bind `SystemTriggerRepository` when using `system_connection`, and schedule `flow:resume-due-timers` as core 3.2 requires.
+- Delay nodes keep using core's timer sweeper; that command already loads runs through `SystemRunLookup`.
+
 ## [2.1.0] — 2026-12-20
 
 On-demand and calendar-scheduled procedures. Additive and backward compatible: `TriggerDispatcher::dispatch()` behaves exactly as in 2.0; requires core `^3.0` (no 3.1 API).

@@ -30,7 +30,7 @@ jobs:
           path: laravel-flow-connect
 
       # padosoft/laravel-flow is resolved as a normal tagged dependency from
-      # Packagist (composer.json requires `^3.0`).
+      # Packagist (composer.json requires `^3.2`).
 
       - name: Setup PHP ${{ matrix.php }}
         uses: shivammathur/setup-php@v2
@@ -48,6 +48,10 @@ jobs:
         working-directory: laravel-flow-connect
         run: composer update --prefer-dist --no-interaction --no-progress
 
+      - name: Assert laravel-flow 3.2
+        working-directory: laravel-flow-connect
+        run: composer show padosoft/laravel-flow | grep -E 'versions\s*:\s*\*\s*v?3\.2'
+
       - name: Run Pint (style check)
         working-directory: laravel-flow-connect
         run: composer format:test
@@ -59,3 +63,58 @@ jobs:
       - name: Run PHPUnit suites
         working-directory: laravel-flow-connect
         run: composer test
+
+  postgres:
+    runs-on: ubuntu-latest
+    name: PostgreSQL embedded RLS
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flow_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout laravel-flow-connect
+        uses: actions/checkout@v4
+        with:
+          path: laravel-flow-connect
+
+      - name: Setup PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, openssl, pdo, pdo_sqlite, pdo_pgsql, pgsql, tokenizer, xml, ctype, json, intl
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        working-directory: laravel-flow-connect
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      - name: Create application roles
+        env:
+          PGPASSWORD: flow
+        run: |
+          psql -h 127.0.0.1 -U flow -d flow_test -c "CREATE ROLE flow_app LOGIN PASSWORD 'flow_app' NOSUPERUSER NOBYPASSRLS;"
+          psql -h 127.0.0.1 -U flow -d flow_test -c "GRANT CONNECT ON DATABASE flow_test TO flow_app;"
+          psql -h 127.0.0.1 -U flow -d flow_test -c "GRANT CREATE, USAGE ON SCHEMA public TO flow_app;"
+          psql -h 127.0.0.1 -U flow -d flow_test -c "ALTER SCHEMA public OWNER TO flow_app;"
+          psql -h 127.0.0.1 -U flow -d flow_test -c "CREATE ROLE flow_system LOGIN PASSWORD 'flow_system' NOSUPERUSER BYPASSRLS;"
+          psql -h 127.0.0.1 -U flow -d flow_test -c "GRANT CONNECT ON DATABASE flow_test TO flow_system;"
+          psql -h 127.0.0.1 -U flow -d flow_test -c "GRANT USAGE ON SCHEMA public TO flow_system;"
+
+      - name: Run PostgreSQL RLS tests
+        working-directory: laravel-flow-connect
+        env:
+          LARAVEL_FLOW_CONNECT_PGSQL: '1'
+        run: vendor/bin/phpunit tests/Unit/Embedded/EmbeddedPostgresRlsTest.php

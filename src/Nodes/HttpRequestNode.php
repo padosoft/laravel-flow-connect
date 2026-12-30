@@ -9,6 +9,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Padosoft\LaravelFlow\Node\Attributes\FlowNode;
 use Padosoft\LaravelFlow\Node\Attributes\Input;
 use Padosoft\LaravelFlow\Node\Attributes\Output;
+use Padosoft\LaravelFlow\Node\DeclaresExternalEffects;
 use Padosoft\LaravelFlow\Node\FlowNodeHandler;
 use Padosoft\LaravelFlow\Node\NodeContext;
 use Padosoft\LaravelFlow\Node\NodeResult;
@@ -42,10 +43,15 @@ use Throwable;
  * `idempotency_header` and every attempt of one node carries the same key.
  * A dry run performs no request.
  *
+ * The handler implements {@see DeclaresExternalEffects}: in embedded mode
+ * core runs the HTTP call with no open store transaction (close, call,
+ * reopen, write the node row). An already-open host transaction refuses
+ * the call. Owned mode is unchanged.
+ *
  * @api
  */
 #[FlowNode(type: 'connect.http.request', category: 'connect', description: 'Calls an HTTP API through a named, allow-listed connection.')]
-final class HttpRequestNode implements FlowNodeHandler
+final class HttpRequestNode implements DeclaresExternalEffects, FlowNodeHandler
 {
     private const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
 

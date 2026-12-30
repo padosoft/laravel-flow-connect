@@ -24,6 +24,7 @@ return [
     |
     | 'schedule_triggers' => [
     |     ['flow' => 'daily-report', 'cron' => '0 6 * * *', 'input' => ['range' => 'yesterday']],
+    |     ['flow' => 'acme-digest', 'cron' => '0 8 * * *', 'context' => ['tenant' => 'acme']],
     | ],
     |
     */
@@ -93,7 +94,7 @@ return [
     | 'webhook' => [
     |     'enabled' => true,
     |     'triggers' => [
-    |         'order-webhook' => ['flow' => 'fulfill-order', 'secret' => env('ORDER_WEBHOOK_SECRET'), 'mapper' => \App\Flow\OrderWebhookMapper::class],
+    |         'order-webhook' => ['flow' => 'fulfill-order', 'secret' => env('ORDER_WEBHOOK_SECRET'), 'mapper' => \App\Flow\OrderWebhookMapper::class, 'context' => ['tenant' => 'acme']],
     |     ],
     | ],
     |
@@ -242,6 +243,22 @@ return [
 
     'rate_limiter' => [
         'store' => env('LARAVEL_FLOW_CONNECT_RATE_LIMITER_STORE', 'redis'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Embedded schedule sweep
+    |--------------------------------------------------------------------------
+    |
+    | Core detects PostgreSQL row security on `flow_runs` / `flow_run_nodes`.
+    | A host store that keeps schedule bindings on its own tables can set
+    | `row_security` to true so `flow-connect:run-schedules` still requires
+    | `laravel-flow.embedded.system_connection` and a SystemTriggerRepository.
+    |
+    */
+
+    'embedded' => [
+        'row_security' => env('LARAVEL_FLOW_CONNECT_ROW_SECURITY', false),
     ],
 
 ];

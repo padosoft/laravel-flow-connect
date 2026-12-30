@@ -6,6 +6,7 @@ namespace Padosoft\LaravelFlowConnect\Console;
 
 use DateTimeImmutable;
 use Illuminate\Console\Command;
+use Padosoft\LaravelFlow\Exceptions\PersistenceUnavailableException;
 use Padosoft\LaravelFlowConnect\Contracts\HolidayProvider;
 use Padosoft\LaravelFlowConnect\DispatchReport;
 use Padosoft\LaravelFlowConnect\Schedule\ScheduledTriggerRunner;
@@ -30,7 +31,13 @@ final class RunSchedulesCommand extends Command
         $type = is_string($this->option('type')) && $this->option('type') !== '' ? $this->option('type') : TriggerTypes::SCHEDULE;
         $holidays = $this->laravel->bound(HolidayProvider::class) ? $this->laravel->make(HolidayProvider::class) : null;
 
-        $report = $runner->run(new DateTimeImmutable('now'), max($window, 1), $type, $holidays instanceof HolidayProvider ? $holidays : null);
+        try {
+            $report = $runner->run(new DateTimeImmutable('now'), max($window, 1), $type, $holidays instanceof HolidayProvider ? $holidays : null);
+        } catch (PersistenceUnavailableException $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
 
         $this->info(sprintf(
             'dispatched=%d duplicate=%d skipped=%d deferred=%d failed=%d',

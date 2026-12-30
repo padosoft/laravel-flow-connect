@@ -12,6 +12,7 @@ use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Log;
 use Padosoft\LaravelFlowConnect\Contracts\WebhookInputMapper;
 use Padosoft\LaravelFlowConnect\Exceptions\WebhookVerificationException;
+use Padosoft\LaravelFlowConnect\Support\TriggerContext;
 use Padosoft\LaravelFlowConnect\Triggers\WebhookTrigger;
 use Padosoft\LaravelFlowConnect\Triggers\WebhookTriggerConfig;
 use Padosoft\LaravelFlowConnect\Triggers\WebhookTriggerRegistrar;
@@ -50,6 +51,7 @@ final class WebhookRequestController
         private readonly WebhookRequestVerifier $verifier,
         private readonly ConfigRepository $config,
         private readonly Container $container,
+        private readonly TriggerContext $context,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -73,7 +75,7 @@ final class WebhookRequestController
                 return response()->json(['error' => 'not found'], 404);
             }
 
-            ['flow' => $flow, 'secret' => $secret, 'mapperClass' => $mapperClass] = $entry;
+            ['flow' => $flow, 'secret' => $secret, 'mapperClass' => $mapperClass, 'context' => $context] = $entry;
             $replayWindowSeconds = WebhookTriggerConfig::replayWindowSeconds(
                 $this->config->get('laravel-flow-connect.webhook.replay_window_seconds'),
             );
@@ -93,11 +95,13 @@ final class WebhookRequestController
                 'laravel-flow-connect:webhook:'.$slug,
             );
 
-            $input = $mapperClass !== null
-                ? $this->container->make($mapperClass)->map($payload)
-                : $payload;
+            $this->context->run($context, function () use ($flow, $mapperClass, $payload): void {
+                $input = $mapperClass !== null
+                    ? $this->container->make($mapperClass)->map($payload)
+                    : $payload;
 
-            $this->trigger->fire($flow, $input);
+                $this->trigger->fire($flow, $input);
+            });
 
             return response()->json(['status' => 'accepted'], 202);
         } catch (WebhookVerificationException $e) {
@@ -122,7 +126,7 @@ final class WebhookRequestController
     }
 
     /**
-     * @return array{flow: string, secret: string, mapperClass: class-string<WebhookInputMapper>|null}|null
+     * @return array{flow: string, secret: string, mapperClass: class-string<WebhookInputMapper>|null, context: array<string, mixed>}|null
      */
     private function resolveEntry(string $slug): ?array
     {

@@ -9,6 +9,7 @@ use DateInvalidTimeZoneException;
 use DateTimeZone;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Log;
+use Padosoft\LaravelFlowConnect\Support\TriggerContext;
 use Throwable;
 
 /**
@@ -28,6 +29,7 @@ final class ScheduleTriggerRegistrar
 {
     public function __construct(
         private readonly ScheduleTrigger $trigger,
+        private readonly TriggerContext $context,
     ) {}
 
     /**
@@ -46,6 +48,7 @@ final class ScheduleTriggerRegistrar
             $cron = $entry['cron'] ?? null;
             $input = $entry['input'] ?? [];
             $timezone = $entry['timezone'] ?? null;
+            $context = TriggerContext::fromConfig($entry['context'] ?? null);
 
             if (! is_string($flow) || trim($flow) === '') {
                 $this->skip($index, 'the "flow" key must be a non-empty string');
@@ -71,6 +74,12 @@ final class ScheduleTriggerRegistrar
                 continue;
             }
 
+            if ($context === false) {
+                $this->skip($index, 'the "context" key must be an array or omitted');
+
+                continue;
+            }
+
             // is_string() alone doesn't prove it's a REAL IANA identifier — an
             // invalid one would otherwise only surface later, when the
             // scheduler actually evaluates due-ness, breaking schedule:run
@@ -85,9 +94,11 @@ final class ScheduleTriggerRegistrar
                 }
             }
 
-            $event = $schedule->call(function () use ($flow, $input, $index): void {
+            $event = $schedule->call(function () use ($flow, $input, $index, $context): void {
                 try {
-                    $this->trigger->fire($flow, $input);
+                    $this->context->run($context ?? [], function () use ($flow, $input): void {
+                        $this->trigger->fire($flow, $input);
+                    });
                 } catch (Throwable $e) {
                     Log::warning('laravel-flow-connect: schedule trigger fire() failed.', [
                         'flow' => $flow,

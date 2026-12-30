@@ -6,7 +6,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/padosoft/laravel-flow-connect/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/padosoft/laravel-flow-connect/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg?style=flat-square)](LICENSE)
 
-Part of the **Laravel Flow 3.0** suite, alongside [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) (the engine), [`padosoft/laravel-flow-ai`](https://github.com/padosoft/laravel-flow-ai) (the AI pack) and [`padosoft/laravel-flow-admin`](https://github.com/padosoft/laravel-flow-admin) 3.x (Laravel Flow Studio) (the visual editor and run inspector).
+Part of the **Laravel Flow 3.2** suite, alongside [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) (the engine), [`padosoft/laravel-flow-ai`](https://github.com/padosoft/laravel-flow-ai) (the AI pack) and [`padosoft/laravel-flow-admin`](https://github.com/padosoft/laravel-flow-admin) 3.x (Laravel Flow Studio) (the visual editor and run inspector).
 
 ## Why
 
@@ -38,7 +38,7 @@ Once a run has started, it needs building blocks. The package registers five **g
 
 - PHP `^8.5`
 - Laravel `^13.0`
-- [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) `^3.0` (persisted definitions, execution context, per-port branching and engine-resumed timers)
+- [`padosoft/laravel-flow`](https://github.com/padosoft/laravel-flow) `^3.2` (persisted definitions, execution context, per-port branching, engine-resumed timers and opt-in embedded mode)
 
 Upgrading from 1.x? See [UPGRADE.md](UPGRADE.md).
 
@@ -58,10 +58,11 @@ The service provider is auto-discovered. With the default (empty) config the pac
 'schedule_triggers' => [
     ['flow' => 'daily-report', 'cron' => '0 6 * * *', 'input' => ['range' => 'yesterday']],
     ['flow' => 'eu-digest',    'cron' => '30 7 * * 1-5', 'timezone' => 'Europe/Rome'],
+    ['flow' => 'acme-digest',  'cron' => '0 8 * * *', 'context' => ['tenant' => 'acme']],
 ],
 ```
 
-Each entry is registered on Laravel's own scheduler, so it runs under the usual `php artisan schedule:run` and shows up in `schedule:list`. It hands the static `input` straight to `Flow::dispatch($flow, $input)`. `timezone` is an optional IANA identifier and defaults to `config('app.timezone')`.
+Each entry is registered on Laravel's own scheduler, so it runs under the usual `php artisan schedule:run` and shows up in `schedule:list`. It hands the static `input` straight to `Flow::dispatch($flow, $input)`. `timezone` is an optional IANA identifier and defaults to `config('app.timezone')`. Optional `context` is the execution-context array core's `ExecutionContextResolver` restores before the dispatch (typically the tenant); omit it when the process already has the right tenant. The tenant is never taken from a webhook payload or an event object.
 
 - A malformed entry is **skipped and logged** at boot. This covers a non-array entry, an empty `flow`, an invalid `cron`, a non-array `input` or an unknown timezone.
 - A `fire()` failure at run time (for example, the flow's own input validation rejects the configured input) is caught and logged. It never aborts the scheduler's run of the other events.
@@ -71,7 +72,7 @@ Each entry is registered on Laravel's own scheduler, so it runs under the usual 
 
 ```php
 'event_triggers' => [
-    ['event' => \App\Events\OrderPlaced::class, 'flow' => 'fulfill-order', 'mapper' => \App\Flow\OrderPlacedMapper::class],
+    ['event' => \App\Events\OrderPlaced::class, 'flow' => 'fulfill-order', 'mapper' => \App\Flow\OrderPlacedMapper::class, 'context' => ['tenant' => 'acme']],
 ],
 ```
 
@@ -107,6 +108,7 @@ Webhooks are **disabled by default**. Enable them and declare one entry per endp
             'flow' => 'fulfill-order',
             'secret' => env('ORDER_WEBHOOK_SECRET'),
             'mapper' => \App\Flow\OrderWebhookMapper::class, // optional
+            'context' => ['tenant' => 'acme'],               // optional; restored before dispatch
         ],
     ],
 ],
@@ -194,6 +196,7 @@ new GraphNode('charge', 'connect.http.request', [
 - **Taint analysis.** `connection`, `method` and `path` are declared `requiresTrusted`, so core refuses to *publish* a graph that feeds them from an untrusted source (a model completion, a fetched page). The response is `Untrusted`.
 - **Bounded.** Responses are streamed and capped at `max_response_bytes`.
 - **No implicit retries**: a non-idempotent call must not retry by itself. Opt in per node with core's `config['retry']`; with `idempotency_header` set, every attempt of one node carries the same key. A dry run sends nothing.
+- **Embedded mode (core 3.2)**: the node implements `DeclaresExternalEffects`, so the HTTP call runs outside the store transaction. Close any host transaction before the node runs; core refuses the call while one is open.
 
 ### `connect.transform`
 
@@ -340,11 +343,14 @@ new TriggerBinding('weekly-report', 'weekly-report-flow', null, config: [
     'calendar' => ['frequency' => 'weekdays', 'days' => [1], 'time' => '08:30', 'timezone' => 'Europe/Rome'],
     'input' => ['scope' => 'all'],       // merged into the run input
     'scope' => ['company_id' => 3],      // event scope for the gate
+    'context' => ['tenant' => 'acme'],   // restored before dispatch (embedded / multi-tenant)
     'catch_up_minutes' => 120,           // optional look-back, 0..1440
 ]);
 ```
 
 The host schedules one command (every minute is fine); connect ships an optional `flow-connect:run-schedules --window=15` that calls `ScheduledTriggerRunner::run($now, $windowMinutes = 15, $triggerType = 'orario', ?HolidayProvider $holidays = null)`. Every occurrence in `(now − window − catch_up, now]` becomes one `TriggerEvent` with payload `input + {scheduled_for, scheduled_for_utc}` (ISO 8601) and dedup key `orario:{binding id}:{Y-m-d\TH:i in UTC}`, so a second pass over the same occurrence is `duplicate` and starts nothing. A binding with a missing or invalid `calendar` is reported as `skipped` with reason `invalid_calendar`. Bind your own `HolidayProvider` in the container for `last_business_day`.
+
+In embedded mode `ScheduledTriggerRunner::run()` applies the RLS guard itself. If `embedded.system_connection` is set, the host must bind `Contracts\SystemTriggerRepository` or the sweep fails. Each schedule binding needs a valid `config['context']`. Row security is detected on `flow_runs` / `flow_run_nodes`; a host store with its own tables sets `laravel-flow-connect.embedded.row_security`. Cache dedup includes the tenant only in embedded mode.
 
 ### Calendar rules
 
@@ -393,7 +399,7 @@ final class MqttTrigger implements FlowTrigger
 
 ## Stability
 
-From v1.0.0 the package follows [Semantic Versioning](https://semver.org/). The SemVer-covered surface is the **config schema** (`config/laravel-flow-connect.php`), the **webhook wire format** (route shape, signature header, status codes), the **node types and their port keys** (`connect.http.request`, `connect.transform`, `connect.condition`, `connect.delay`, `connect.batch`), and the `@api` classes: the trigger value objects `TriggerBinding`, `TriggerEvent`, `GateDecision` and `DispatchReport`, the contracts `Contracts\TriggerRepository`, `Contracts\TriggerGate` and `Contracts\DedupStore`, `TriggerDispatcher`, `Support\ScopedRateLimiter`, the mapper contracts `Contracts\EventInputMapper` and `Contracts\WebhookInputMapper`, the node classes, and the node exceptions `Exceptions\HttpNodeException`, `InvalidHttpConnectionException`, `EgressDeniedException`, `HttpRequestFailedException` and `MappingException`. Classes marked `@internal` may change in any release: `Jobs\DeferredBindingJob`, the trigger, registrar, controller and verifier classes, `Exceptions\WebhookVerificationException` and `Http\Client\*`.
+From v1.0.0 the package follows [Semantic Versioning](https://semver.org/). The SemVer-covered surface is the **config schema** (`config/laravel-flow-connect.php`), the **webhook wire format** (route shape, signature header, status codes), the **node types and their port keys** (`connect.http.request`, `connect.transform`, `connect.condition`, `connect.delay`, `connect.batch`), and the `@api` classes: the trigger value objects `TriggerBinding`, `TriggerEvent`, `GateDecision` and `DispatchReport`, the contracts `Contracts\TriggerRepository`, `Contracts\TriggerGate`, `Contracts\DedupStore` and `Contracts\SystemTriggerRepository`, `TriggerDispatcher`, `Schedule\ScheduledTriggerRunner`, `Support\ScopedRateLimiter`, the mapper contracts `Contracts\EventInputMapper` and `Contracts\WebhookInputMapper`, the node classes, and the node exceptions `Exceptions\HttpNodeException`, `InvalidHttpConnectionException`, `EgressDeniedException`, `HttpRequestFailedException` and `MappingException`. Classes marked `@internal` may change in any release: `Jobs\DeferredBindingJob`, the trigger, registrar, controller and verifier classes, `Exceptions\WebhookVerificationException` and `Http\Client\*`.
 
 ## Development
 

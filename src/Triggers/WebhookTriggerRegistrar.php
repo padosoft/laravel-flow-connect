@@ -67,7 +67,7 @@ final class WebhookTriggerRegistrar
 
             if (WebhookTriggerConfig::validateEntry($slug, $entry) === null) {
                 $this->skip($slug, sprintf(
-                    'the entry must declare a non-empty "flow" and "secret", and an optional "mapper" that is an instantiable class implementing %s',
+                    'the entry must declare a non-empty "flow" and "secret", an optional "mapper" that is an instantiable class implementing %s, and an optional array "context"',
                     WebhookInputMapper::class,
                 ));
 

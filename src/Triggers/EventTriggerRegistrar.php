@@ -9,6 +9,7 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Padosoft\LaravelFlowConnect\Contracts\EventInputMapper;
+use Padosoft\LaravelFlowConnect\Support\TriggerContext;
 use ReflectionClass;
 use Throwable;
 
@@ -42,6 +43,7 @@ final class EventTriggerRegistrar
     public function __construct(
         private readonly EventTrigger $trigger,
         private readonly Container $container,
+        private readonly TriggerContext $context,
     ) {}
 
     /**
@@ -59,6 +61,7 @@ final class EventTriggerRegistrar
             $eventClass = $entry['event'] ?? null;
             $flow = $entry['flow'] ?? null;
             $mapperClass = $entry['mapper'] ?? null;
+            $context = TriggerContext::fromConfig($entry['context'] ?? null);
 
             if (! is_string($eventClass) || trim($eventClass) === '' || ! class_exists($eventClass)) {
                 $this->skip($index, 'the "event" key must be an existing class-string');
@@ -78,6 +81,12 @@ final class EventTriggerRegistrar
                 continue;
             }
 
+            if ($context === false) {
+                $this->skip($index, 'the "context" key must be an array or omitted');
+
+                continue;
+            }
+
             /** @var class-string<EventInputMapper>|null $mapperClass */
             // Variadic, untyped params — NOT `function (object $event)` —
             // deliberately: Laravel's Dispatcher invokes a listener with
@@ -90,7 +99,7 @@ final class EventTriggerRegistrar
             // Validating shape INSIDE the try converts every misshapen
             // dispatch into a caught, logged skip instead of an escaping
             // fatal.
-            $events->listen($eventClass, function (mixed ...$payload) use ($eventClass, $flow, $mapperClass, $index): void {
+            $events->listen($eventClass, function (mixed ...$payload) use ($eventClass, $flow, $mapperClass, $index, $context): void {
                 try {
                     $event = $payload[0] ?? null;
 
@@ -101,11 +110,13 @@ final class EventTriggerRegistrar
                         ));
                     }
 
-                    $input = $mapperClass !== null
-                        ? $this->container->make($mapperClass)->map($event)
-                        : [];
+                    $this->context->run($context ?? [], function () use ($flow, $mapperClass, $event): void {
+                        $input = $mapperClass !== null
+                            ? $this->container->make($mapperClass)->map($event)
+                            : [];
 
-                    $this->trigger->fire($flow, $input);
+                        $this->trigger->fire($flow, $input);
+                    });
                 } catch (Throwable $e) {
                     // Unlike a persisted infrastructure exception (a
                     // QueryException can embed SQL + bound params), this

@@ -12,9 +12,10 @@ use InvalidArgumentException;
  * typically from its own database.
  *
  * `$config` is free-form host data the {@see Contracts\TriggerGate} reads
- * (lead time, hour, quick conditions, …); the dispatcher itself only reads
- * `$config['queue']`, the queue of the run it starts. `$metadata` is copied
- * onto the run (`flow_runs.metadata`).
+ * (lead time, hour, quick conditions, …); the dispatcher itself reads
+ * `$config['queue']`, the queue of the run it starts, and `$config['context']`,
+ * the execution-context array restored before the gate and the dispatch.
+ * `$metadata` is copied onto the run (`flow_runs.metadata`).
  *
  * @api
  */
