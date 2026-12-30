@@ -95,11 +95,11 @@ final class WebhookRequestController
                 'laravel-flow-connect:webhook:'.$slug,
             );
 
-            $input = $mapperClass !== null
-                ? $this->container->make($mapperClass)->map($payload)
-                : $payload;
+            $this->context->run($context, function () use ($flow, $mapperClass, $payload): void {
+                $input = $mapperClass !== null
+                    ? $this->container->make($mapperClass)->map($payload)
+                    : $payload;
 
-            $this->context->run($context, function () use ($flow, $input): void {
                 $this->trigger->fire($flow, $input);
             });
 

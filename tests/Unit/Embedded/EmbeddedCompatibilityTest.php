@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Orchestra\Testbench\TestCase;
 use Padosoft\LaravelFlow\Contracts\DefinitionRepository;
+use Padosoft\LaravelFlow\Contracts\ExecutionContextResolver;
 use Padosoft\LaravelFlow\Contracts\TenantStamp;
 use Padosoft\LaravelFlow\Embedded\ArrayTenantStamp;
 use Padosoft\LaravelFlow\Executor\GraphRunner;
@@ -30,11 +31,13 @@ use Padosoft\LaravelFlowConnect\LaravelFlowConnectServiceProvider;
 use Padosoft\LaravelFlowConnect\Nodes\HttpRequestNode;
 use Padosoft\LaravelFlowConnect\Schedule\ScheduledTriggerRunner;
 use Padosoft\LaravelFlowConnect\Support\CacheDedupStore;
+use Padosoft\LaravelFlowConnect\Support\TriggerContext;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Nodes\EchoNode;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Steps\EchoStep;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\EmbeddedContextResolver;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\InMemorySystemTriggerRepository;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\InMemoryTriggerRepository;
+use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\LeakyStampResolver;
 use Padosoft\LaravelFlowConnect\Tests\Fixtures\Triggers\ScriptedTriggerGate;
 use Padosoft\LaravelFlowConnect\TriggerBinding;
 use Padosoft\LaravelFlowConnect\TriggerEvent;
@@ -178,6 +181,79 @@ final class EmbeddedCompatibilityTest extends TestCase
 
         $run = FlowRunRecord::query()->sole();
         $this->assertSame('acme', $run->org_id);
+    }
+
+    public function test_webhook_payload_tenant_is_ignored(): void
+    {
+        $body = '{"order_id":42,"tenant":"globex","context":{"tenant":"globex"}}';
+        $timestamp = time();
+        $signature = hash_hmac('sha256', $timestamp.'.'.$body, 'webhook-secret');
+
+        $this->call('POST', 'laravel-flow-connect/webhook/acme-hook', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_LARAVEL_FLOW_SIGNATURE' => sprintf('t=%d,v1=%s', $timestamp, $signature),
+        ], $body)->assertStatus(202);
+
+        $run = FlowRunRecord::query()->sole();
+        $this->assertSame('acme', $run->org_id);
+        $this->assertSame(42, $run->input['order_id'] ?? null);
+        $this->assertSame('globex', $run->input['tenant'] ?? null);
+    }
+
+    public function test_stamp_returns_to_the_previous_tenant_when_the_resolver_does_not_clear_it(): void
+    {
+        $this->app->instance(ExecutionContextResolver::class, new LeakyStampResolver);
+
+        $stamp = $this->app->make(TenantStamp::class);
+        $this->assertInstanceOf(ArrayTenantStamp::class, $stamp);
+        $stamp->setTenantId('acme');
+        LeakyStampResolver::$tenant = 'acme';
+
+        $seen = null;
+        $this->app->make(TriggerContext::class)->run(
+            ['tenant' => 'globex'],
+            function () use ($stamp, &$seen): void {
+                $seen = $stamp->tenantId();
+            },
+        );
+
+        $this->assertSame('globex', $seen);
+        $this->assertSame('acme', $stamp->tenantId());
+        LeakyStampResolver::$tenant = null;
+    }
+
+    public function test_embedded_schedule_binding_without_context_fails(): void
+    {
+        $this->system->add(TriggerTypes::SCHEDULE, new TriggerBinding('orario-1', 'automazione-1', null, [
+            'calendar' => ['frequency' => 'daily', 'time' => '08:30', 'timezone' => 'UTC'],
+        ]));
+
+        $report = $this->app->make(ScheduledTriggerRunner::class)->run(
+            new DateTimeImmutable('2026-01-14 08:31', new DateTimeZone('UTC')),
+        );
+
+        $this->assertSame(['bindingId' => 'orario-1', 'outcome' => 'failed', 'reason' => 'missing_context'], $report->for('orario-1'));
+        $this->assertSame(0, FlowRunRecord::query()->count());
+    }
+
+    public function test_invalid_binding_context_fails_only_that_binding(): void
+    {
+        $this->system->add(TriggerTypes::SCHEDULE, new TriggerBinding('bad', 'automazione-1', null, [
+            'calendar' => ['frequency' => 'daily', 'time' => '08:30', 'timezone' => 'UTC'],
+            'context' => ['tenant' => 'acme', 'org_id' => 'globex'],
+        ]));
+        $this->system->add(TriggerTypes::SCHEDULE, new TriggerBinding('good', 'automazione-1', null, [
+            'calendar' => ['frequency' => 'daily', 'time' => '08:30', 'timezone' => 'UTC'],
+            'context' => ['tenant' => 'acme'],
+        ]));
+
+        $report = $this->app->make(ScheduledTriggerRunner::class)->run(
+            new DateTimeImmutable('2026-01-14 08:31', new DateTimeZone('UTC')),
+        );
+
+        $this->assertSame('failed', $report->for('bad')['outcome'] ?? null);
+        $this->assertSame('dispatched', $report->for('good')['outcome'] ?? null);
+        $this->assertSame(1, FlowRunRecord::query()->count());
     }
 
     public function test_same_idempotency_key_starts_one_run_per_tenant(): void

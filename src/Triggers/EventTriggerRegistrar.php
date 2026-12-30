@@ -110,11 +110,11 @@ final class EventTriggerRegistrar
                         ));
                     }
 
-                    $input = $mapperClass !== null
-                        ? $this->container->make($mapperClass)->map($event)
-                        : [];
+                    $this->context->run($context ?? [], function () use ($flow, $mapperClass, $event): void {
+                        $input = $mapperClass !== null
+                            ? $this->container->make($mapperClass)->map($event)
+                            : [];
 
-                    $this->context->run($context ?? [], function () use ($flow, $input): void {
                         $this->trigger->fire($flow, $input);
                     });
                 } catch (Throwable $e) {

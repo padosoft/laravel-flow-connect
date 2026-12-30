@@ -18,6 +18,7 @@ use Padosoft\LaravelFlowConnect\Contracts\DedupStore;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerGate;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerRepository;
 use Padosoft\LaravelFlowConnect\Jobs\DeferredBindingJob;
+use Padosoft\LaravelFlowConnect\Support\EmbeddedScheduleGuard;
 use Padosoft\LaravelFlowConnect\Support\TriggerContext;
 use Throwable;
 
@@ -63,7 +64,7 @@ final class TriggerDispatcher
         private readonly BusDispatcher $bus,
         private readonly ConfigRepository $config,
         private readonly Container $container,
-        private readonly TriggerContext $triggerContext,
+        private readonly ?TriggerContext $triggerContext = null,
     ) {}
 
     public function dispatch(TriggerEvent $event): DispatchReport
@@ -113,13 +114,32 @@ final class TriggerDispatcher
             return ['bindingId' => $binding->id, 'outcome' => DispatchReport::SKIPPED, 'reason' => self::REASON_CYCLE];
         }
 
-        $bindingContext = TriggerContext::fromConfig($binding->config['context'] ?? null);
+        try {
+            if (! EmbeddedScheduleGuard::isEmbedded($this->config)) {
+                return $this->evaluate($binding, $event, $attempt);
+            }
 
-        if ($bindingContext === false) {
-            return ['bindingId' => $binding->id, 'outcome' => DispatchReport::FAILED, 'reason' => 'invalid_context'];
+            $bindingContext = TriggerContext::fromConfig($binding->config['context'] ?? null);
+
+            if ($bindingContext === false) {
+                return ['bindingId' => $binding->id, 'outcome' => DispatchReport::FAILED, 'reason' => 'invalid_context'];
+            }
+
+            return $this->contexts()->run($bindingContext ?? [], fn (): array => $this->evaluate($binding, $event, $attempt));
+        } catch (Throwable $e) {
+            Log::warning('laravel-flow-connect: trigger binding failed.', [
+                'binding_id' => $binding->id,
+                'trigger_type' => $event->type,
+                'exception' => $e::class,
+            ]);
+
+            return ['bindingId' => $binding->id, 'outcome' => DispatchReport::FAILED, 'reason' => $e::class];
         }
+    }
 
-        return $this->triggerContext->run($bindingContext ?? [], fn (): array => $this->evaluate($binding, $event, $attempt));
+    private function contexts(): TriggerContext
+    {
+        return $this->triggerContext ?? $this->container->make(TriggerContext::class);
     }
 
     /**

@@ -13,6 +13,7 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Routing\Router;
 use Illuminate\Support\ServiceProvider;
 use Padosoft\LaravelFlow\Contracts\ExecutionContextResolver;
+use Padosoft\LaravelFlow\Contracts\TenantStamp;
 use Padosoft\LaravelFlowConnect\Console\RunSchedulesCommand;
 use Padosoft\LaravelFlowConnect\Contracts\DedupStore;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerGate;
@@ -103,11 +104,17 @@ final class LaravelFlowConnectServiceProvider extends ServiceProvider
                 ? $app->make(ExecutionContextResolver::class)
                 : null;
 
+            $stamp = $app->bound(TenantStamp::class)
+                ? $app->make(TenantStamp::class)
+                : null;
+
             return new CacheDedupStore(
                 $app->make(CacheFactory::class),
                 is_string($store) && $store !== '' ? $store : null,
                 is_numeric($ttl) ? (int) $ttl : 86400,
                 $context,
+                $config,
+                $stamp,
             );
         });
     }

@@ -6,6 +6,7 @@ namespace Padosoft\LaravelFlowConnect\Schedule;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
 use Padosoft\LaravelFlowConnect\Contracts\HolidayProvider;
@@ -13,6 +14,7 @@ use Padosoft\LaravelFlowConnect\Contracts\SystemTriggerRepository;
 use Padosoft\LaravelFlowConnect\Contracts\TriggerRepository;
 use Padosoft\LaravelFlowConnect\DispatchReport;
 use Padosoft\LaravelFlowConnect\Support\EmbeddedScheduleGuard;
+use Padosoft\LaravelFlowConnect\Support\TriggerContext;
 use Padosoft\LaravelFlowConnect\TriggerBinding;
 use Padosoft\LaravelFlowConnect\TriggerDispatcher;
 use Padosoft\LaravelFlowConnect\TriggerEvent;
@@ -43,12 +45,14 @@ final class ScheduledTriggerRunner
 {
     public const REASON_INVALID_CALENDAR = 'invalid_calendar';
 
+    public const REASON_MISSING_CONTEXT = 'missing_context';
+
     public const MAX_CATCH_UP_MINUTES = 1440;
 
     public function __construct(
         private readonly TriggerRepository $repository,
         private readonly TriggerDispatcher $dispatcher,
-        private readonly Container $container,
+        private readonly ?Container $container = null,
     ) {}
 
     public function run(
@@ -61,9 +65,22 @@ final class ScheduledTriggerRunner
             throw new InvalidArgumentException(sprintf('windowMinutes must be at least 1, got %d.', $windowMinutes));
         }
 
+        EmbeddedScheduleGuard::assertCanListBindings();
+
         $entries = [];
+        $embedded = EmbeddedScheduleGuard::isEmbedded();
 
         foreach ($this->bindings($triggerType) as $binding) {
+            if ($embedded) {
+                $contextProblem = $this->tenantContextProblem($binding);
+
+                if ($contextProblem !== null) {
+                    $entries[] = ['bindingId' => $binding->id, 'outcome' => DispatchReport::FAILED, 'reason' => $contextProblem];
+
+                    continue;
+                }
+            }
+
             $rule = $this->ruleOf($binding);
 
             if ($rule === null) {
@@ -89,11 +106,44 @@ final class ScheduledTriggerRunner
      */
     private function bindings(string $triggerType): iterable
     {
-        if (EmbeddedScheduleGuard::isEmbedded() && $this->container->bound(SystemTriggerRepository::class)) {
-            return $this->container->make(SystemTriggerRepository::class)->bindingsForSystem($triggerType);
+        $container = $this->container();
+        $system = $container->make(ConfigRepository::class)->get('laravel-flow.embedded.system_connection');
+
+        if (EmbeddedScheduleGuard::isEmbedded() && is_string($system) && $system !== '') {
+            return $container->make(SystemTriggerRepository::class)->bindingsForSystem($triggerType);
+        }
+
+        if (EmbeddedScheduleGuard::isEmbedded() && $container->bound(SystemTriggerRepository::class)) {
+            return $container->make(SystemTriggerRepository::class)->bindingsForSystem($triggerType);
         }
 
         return $this->repository->bindingsFor($triggerType);
+    }
+
+    private function container(): Container
+    {
+        return $this->container ?? app(Container::class);
+    }
+
+    private function tenantContextProblem(TriggerBinding $binding): ?string
+    {
+        $context = TriggerContext::fromConfig($binding->config['context'] ?? null);
+
+        if ($context === null || $context === []) {
+            return self::REASON_MISSING_CONTEXT;
+        }
+
+        if ($context === false) {
+            return 'invalid_context';
+        }
+
+        try {
+            $this->container()->make(TriggerContext::class)->requireTenant($context);
+
+            return null;
+        } catch (InvalidArgumentException) {
+            return 'invalid_context';
+        }
     }
 
     private function ruleOf(TriggerBinding $binding): ?CalendarRule

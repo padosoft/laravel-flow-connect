@@ -6,7 +6,9 @@ namespace Padosoft\LaravelFlowConnect\Support;
 
 use Illuminate\Contracts\Cache\Factory as CacheFactory;
 use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Padosoft\LaravelFlow\Contracts\ExecutionContextResolver;
+use Padosoft\LaravelFlow\Contracts\TenantStamp;
 use Padosoft\LaravelFlowConnect\Contracts\DedupStore;
 use Padosoft\LaravelFlowConnect\TriggerBinding;
 use Padosoft\LaravelFlowConnect\TriggerEvent;
@@ -20,10 +22,9 @@ use Padosoft\LaravelFlowConnect\TriggerEvent;
  * Use a shared store (redis, database) in production: the array store only
  * deduplicates inside one process.
  *
- * When an {@see ExecutionContextResolver} is available and capture() is
- * non-empty, the claim key includes that context so two tenants that reuse
- * the same binding id do not share a claim. An empty context keeps the 2.1
- * key, so owned single-tenant hosts are unchanged.
+ * In embedded mode the claim key includes the current tenant so two tenants
+ * that reuse the same binding id do not share a claim. Owned mode keeps the
+ * 2.1 key.
  */
 final class CacheDedupStore implements DedupStore
 {
@@ -34,6 +35,8 @@ final class CacheDedupStore implements DedupStore
         private readonly ?string $store = null,
         private readonly int $ttlSeconds = 86400,
         private readonly ?ExecutionContextResolver $context = null,
+        private readonly ?ConfigRepository $config = null,
+        private readonly ?TenantStamp $stamp = null,
     ) {}
 
     public function claim(TriggerBinding $binding, TriggerEvent $event): ?string
@@ -59,16 +62,18 @@ final class CacheDedupStore implements DedupStore
 
     private function tenantFragment(): string
     {
-        if ($this->context === null) {
+        if (! EmbeddedScheduleGuard::isEmbedded($this->config)) {
             return '';
         }
 
-        $captured = $this->context->capture();
+        $tenant = $this->stamp?->tenantId();
 
-        if ($captured === []) {
-            return '';
+        if (($tenant === null || $tenant === '') && $this->context !== null) {
+            $captured = $this->context->capture();
+            $candidate = $captured['tenant'] ?? $captured['org_id'] ?? null;
+            $tenant = is_string($candidate) && $candidate !== '' ? $candidate : null;
         }
 
-        return sha1((string) json_encode($captured)).':';
+        return is_string($tenant) && $tenant !== '' ? sha1($tenant).':' : '';
     }
 }

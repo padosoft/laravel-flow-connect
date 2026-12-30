@@ -245,4 +245,20 @@ return [
         'store' => env('LARAVEL_FLOW_CONNECT_RATE_LIMITER_STORE', 'redis'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Embedded schedule sweep
+    |--------------------------------------------------------------------------
+    |
+    | Core detects PostgreSQL row security on `flow_runs` / `flow_run_nodes`.
+    | A host store that keeps schedule bindings on its own tables can set
+    | `row_security` to true so `flow-connect:run-schedules` still requires
+    | `laravel-flow.embedded.system_connection` and a SystemTriggerRepository.
+    |
+    */
+
+    'embedded' => [
+        'row_security' => env('LARAVEL_FLOW_CONNECT_ROW_SECURITY', false),
+    ],
+
 ];
